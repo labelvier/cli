@@ -104,6 +104,32 @@ The app `.env` stays on the server (`shared/.env`) and is never sent to GitHub;
 GitHub only gets the deploy key and the SSH target. An existing `public_html`
 directory is moved aside (or deleted after typing the domain), never silently.
 
+### Superstart
+
+`labelvier superstart` runs a project locally with one command after
+`git clone`: doctor, `.env` from the template (with free ports), dependencies,
+Docker, a filled database and the dev server. You only fill in the secrets you
+get from a colleague; superstart names them. It also works before a project
+has a manifest. Every step skips itself when it is already done, so running it
+again is safe. The project describes what it needs in a `.starterkit.yml`;
+`docs/superstart.md` has the steps and the manifest contract. It is a Node CLI
+in `node/superstart`.
+
+```sh
+labelvier superstart init      # once per project: write a starter .starterkit.yml
+labelvier superstart           # all steps; stops when a secret in .env still needs a value
+labelvier superstart doctor    # only check Node, Docker, Composer, ports and the manifest
+labelvier superstart validate  # only check .starterkit.yml
+labelvier superstart fresh     # empty the local database and fill it again (asks first)
+```
+
+The database is filled from code: a WP-CLI install with an admin user and
+test content generated from the project's post types, taxonomies, ACF fields
+and menus (Faker, Dutch) for WordPress, `migrate:fresh --seed` for Laravel. The
+post step adds an uploads proxy to staging and, for WordPress, a page with
+every content block and its variations plus a Gutenberg test page.
+superstart never fetches or stores secrets.
+
 ### SiteGround
 
 `labelvier siteground` creates and configures SiteGround sites through the

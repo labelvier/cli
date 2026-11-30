@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `labelvier superstart` runs a project locally with one command after `git clone`: doctor (Node from `.nvmrc`, Docker, Composer, free ports), `.env` from the template with a stop for empty secrets, `npm ci`/`composer install`, `docker compose up` with a wait for the WordPress database, and the dev server. Every step skips itself when done, so a rerun is safe. The project describes what it needs in a `.starterkit.yml`, checked against a fixed contract (`docs/superstart.md`). `superstart init` writes a starter manifest, `superstart validate` checks one, `superstart doctor` runs only the checks. The data step fills an empty local database from code: WordPress gets a WP-CLI install with an admin user (password generated into `.env`), the theme and plugins activated and optional fixtures (wp-cli-fixtures, built once with Composer into `~/.cache/labelvier/superstart` so it works with the `wp-cli.phar` projects ship); Laravel gets `migrate:fresh --seed`. `superstart fresh` and `superstart db` empty the local database and fill it again, after a question (`--yes` skips it). Doctor refuses to start when the Docker project name already belongs to another folder, so a second clone can never take over another checkout's database. The post step sends missing uploads to staging (`uploads.proxy`), rebuilds a blocks overview page with every ACF flexible content layout and its variations (and the theme's Gutenberg blocks), makes a Gutenberg test page, and runs `storage:link` for Laravel. A starter kit theme without `style.css` is built once, so it can be activated on a fresh clone.
+- `superstart` also works in a project without a `.starterkit.yml` (detected from `wp-content/`, `artisan` or `angular.json`), picks free ports when it makes a new `.env` and another project uses the template's ports, generates WordPress test content from the project's own public post types, taxonomies, ACF fields and menu locations (Faker, nl_NL), stops with instructions when FontAwesome Pro needs an npm token, builds Vite once for Laravel, and lists the keys still empty in `.env` at the end.
+- The `CLI.md` instructions for AI agents (version 6) describe `superstart`. Run `labelvier ai update` to get them.
+
 ## [1.9.3] - 2026-11-24
 
 ### Fixed
