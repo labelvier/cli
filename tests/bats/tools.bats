@@ -97,6 +97,25 @@ make_engine() {
   assert_stub_called "^engine build --prod$"
 }
 
+@test "the old engine finds the theme's node_modules/.bin (gulp) on the PATH" {
+  stub_uname Linux x86_64
+  make_project "THEME_FOLDER_NAME=demo"
+  unset L4_BIN
+  mkdir -p "$THEME/node_modules/.bin"
+  {
+    echo '#!/usr/bin/env bash'
+    echo 'command -v gulp >/dev/null || { echo "gulp: command not found"; exit 127; }'
+    echo 'gulp "$@"'
+  } > "$THEME/node_modules/.bin/l4"
+  chmod +x "$THEME/node_modules/.bin/l4"
+  make_engine "$THEME/node_modules/.bin/gulp"
+  cd "$TEST_TMP/project"
+  run_cli tools compile build --prod
+  [ "$status" -eq 0 ]
+  refute_output_contains "gulp: command not found"
+  assert_stub_called "^engine build --prod$"
+}
+
 @test "without a binary and without the old engine compile fails" {
   stub_uname Linux x86_64
   run_cli tools compile

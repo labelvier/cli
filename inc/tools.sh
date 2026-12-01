@@ -115,6 +115,9 @@ tools() (
     local legacy="./node_modules/.bin/l4"
     echo -e "${__blue}ℹ${__reset} No starter kit engine for this machine ($(uname -s) $(uname -m)), falling back to the old engine (1.x)." >&2
     if [ -x "$legacy" ]; then
+      # The old engine calls `gulp` from the PATH, like `npm run` in the theme
+      # would provide it; from the project root or a shell it is not there.
+      export PATH="$PWD/node_modules/.bin:$PATH"
       exec "$legacy" ${args[@]+"${args[@]}"}
     fi
     echo -e "${__red}✗${__reset} The old engine is not installed either ($legacy). Run npm install in the theme folder." >&2
