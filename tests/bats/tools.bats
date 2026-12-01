@@ -104,6 +104,66 @@ make_engine() {
   assert_output_contains "The old engine is not installed either"
 }
 
+# A fake engine that records where it runs and which .env values it got.
+make_env_engine() {
+  mkdir -p "$(dirname "$1")"
+  {
+    echo '#!/usr/bin/env bash'
+    echo "printf '%s\\n' \"engine \$* | \$PWD | \$DEV_HOST | \$BROWSERSYNC_PORT\" >> \"\$STUB_LOG\""
+  } > "$1"
+  chmod +x "$1"
+}
+
+# A project root with a .env and the theme folder wp-content/themes/demo.
+make_project() {
+  mkdir -p "$TEST_TMP/project/wp-content/themes/demo"
+  printf '%s\n' "$@" > "$TEST_TMP/project/.env"
+  make_env_engine "$TEST_TMP/l4"
+  export L4_BIN="$TEST_TMP/l4"
+  THEME="$TEST_TMP/project/wp-content/themes/demo"
+}
+
+@test "from the project root compile runs in the theme folder with the .env values" {
+  make_project "THEME_FOLDER_NAME=demo" "DEV_HOST=http://localhost" "BROWSERSYNC_PORT=3000"
+  cd "$TEST_TMP/project"
+  run_cli tools compile
+  [ "$status" -eq 0 ]
+  assert_stub_called "^engine  \| $THEME \| http://localhost \| 3000$"
+}
+
+@test "from the theme folder compile finds the project .env" {
+  make_project "THEME_FOLDER_NAME=demo" "DEV_HOST=http://localhost"
+  cd "$TEST_TMP/project/wp-content/themes/demo"
+  run_cli tools compile build --prod
+  [ "$status" -eq 0 ]
+  assert_stub_called "^engine build --prod \| $THEME \| http://localhost \| $"
+}
+
+@test "DEV_THEME_PATH wins over THEME_FOLDER_NAME" {
+  make_project "THEME_FOLDER_NAME=other" "DEV_THEME_PATH=/wp-content/themes/demo"
+  cd "$TEST_TMP/project"
+  run_cli tools compile
+  [ "$status" -eq 0 ]
+  assert_stub_called "\| $THEME \|"
+}
+
+@test "a value set in the shell wins over the .env and quotes are stripped" {
+  make_project "THEME_FOLDER_NAME=demo" "DEV_HOST=\"http://localhost\"" "BROWSERSYNC_PORT='3000'"
+  cd "$TEST_TMP/project"
+  BROWSERSYNC_PORT=4000 run_cli tools compile
+  [ "$status" -eq 0 ]
+  assert_stub_called "\| http://localhost \| 4000$"
+}
+
+@test "a missing theme folder fails before the engine starts" {
+  make_project "THEME_FOLDER_NAME=missing"
+  cd "$TEST_TMP/project"
+  run_cli tools compile
+  [ "$status" -eq 1 ]
+  assert_output_contains "Theme folder not found"
+  refute_stub_called "^engine"
+}
+
 @test "the bundled binary runs on this Mac" {
   [ "$(uname -s)" = "Darwin" ] || skip "macOS only"
   run_cli tools compile --version
