@@ -87,6 +87,38 @@ Run this from the folder where all your projects live:
 labelvier starterkit install
 ```
 
+### Starter kit engine (beta)
+
+The CLI ships the Rust starter kit engine (`l4`) for macOS in `bin/`:
+`l4-darwin-arm64` (Apple Silicon) and `l4-darwin-x64` (Intel). Run it from the
+project root or from the theme folder:
+
+```sh
+labelvier tools compile               # dev: build, watch, proxy with livereload on BROWSERSYNC_PORT
+labelvier tools compile build --prod  # production build into build/<theme>
+```
+
+- It reads the project `.env` (the first one upwards with `THEME_FOLDER_NAME` or
+  `DEV_THEME_PATH`) and runs the engine in the theme folder: `DEV_THEME_PATH`,
+  otherwise `wp-content/themes/$THEME_FOLDER_NAME`. Values already set in the
+  shell win over the `.env`.
+- `--prod` belongs to `build`: `tools compile --prod` is an error.
+- `L4_BIN=/path/to/l4` runs your own engine build instead of the bundled one.
+- SCSS needs Dart Sass from the theme: `npm install` in the theme folder.
+- No binary for this machine (Linux, WSL)? It falls back to the old engine in
+  `node_modules/.bin/l4` (1.x). A failed build never falls back.
+
+To use it in a project, point the scripts in the theme `package.json` to the CLI
+and keep the old engine for colleagues without it:
+
+```json
+"dev": "if command -v labelvier >/dev/null 2>&1; then labelvier tools compile; else l4; fi",
+"build": "if command -v labelvier >/dev/null 2>&1; then labelvier tools compile build --prod; else l4 build --prod; fi"
+```
+
+The binaries come from `scripts/build-cli.sh` in the
+[engine repository](https://github.com/labelvier/labelvier-starter-kit-engine).
+
 ### GitOps (Laravel on SiteGround)
 
 `labelvier gitops setup` walks you through GitOps for a Laravel project: every PR

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `labelvier tools compile` runs the Rust starter kit engine (`l4` 2.0.0-beta.1), bundled for macOS in `bin/` (`l4-darwin-arm64`, `l4-darwin-x64`). It works from the project root and the theme folder, reads the project `.env` and passes the arguments on (`build --prod`). `L4_BIN` runs your own build. Without a binary for this machine it falls back to the theme's old engine (1.x); a failed build does not.
+
 ## [1.10.0] - 2026-11-27
 
 ### Added
