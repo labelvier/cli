@@ -195,6 +195,59 @@ function _ask_path() {
   echo "$answer"
 }
 
+# True when $1 is one complete, valid JSON document. Prints nothing.
+function _json_complete() {
+  if type -P jq >/dev/null 2>&1; then
+    printf '%s' "$1" | jq -e . >/dev/null 2>&1
+  elif type -P python3 >/dev/null 2>&1; then
+    printf '%s' "$1" | python3 -I -c 'import json, sys; json.load(sys.stdin)' >/dev/null 2>&1
+  else
+    # No parser around: braces in balance (secrets hold no braces in strings).
+    local open close
+    open=$(printf '%s' "$1" | tr -cd '{' | wc -c)
+    close=$(printf '%s' "$1" | tr -cd '}' | wc -c)
+    [ "$open" -gt 0 ] && [ "$open" -eq "$close" ]
+  fi
+}
+
+# Asks for a secret on the terminal without echoing it: a path (starts with
+# / or ~, one line) or pasted JSON over several lines. Reads until the JSON is
+# complete, an empty line or EOF. Prints the answer on stdout (so capture it,
+# never show it); the prompt goes to the terminal. Returns 2 without a terminal.
+# The terminal goes non-canonical while reading: macOS cuts a line at 1024
+# characters otherwise, and a private_key line is longer than that.
+function _ask_secret_input() {
+  (: < /dev/tty) 2>/dev/null || return 2
+  local saved line buffer="" count=0
+  saved=$(stty -g < /dev/tty 2>/dev/null) || saved=""
+  if [ -n "$saved" ]; then
+    # shellcheck disable=SC2064
+    trap "stty '$saved' < /dev/tty 2>/dev/null" EXIT
+    stty -echo -icanon min 1 time 0 < /dev/tty 2>/dev/null
+  fi
+  printf '%s' "$1" > /dev/tty
+  while IFS= read -r line < /dev/tty || [ -n "$line" ]; do
+    printf '\n' > /dev/tty
+    line="${line%$'\r'}"
+    if [ -z "$line" ]; then
+      break
+    fi
+    if [ -z "$buffer" ]; then
+      case "$line" in
+        /*|\~*) buffer="$line"; break ;;
+      esac
+      buffer="$line"
+    else
+      buffer="$buffer"$'\n'"$line"
+    fi
+    count=$((count + 1))
+    _json_complete "$buffer" && break
+    [ "$count" -ge 500 ] && break
+  done
+  [ -n "$saved" ] && stty "$saved" < /dev/tty 2>/dev/null
+  printf '%s\n' "$buffer"
+}
+
 # nvm is a shell function, not a binary, so look for its script and source it
 # into this shell (that also puts nvm's default Node on PATH). Homebrew's nvm
 # lives outside NVM_DIR and is only loaded by the source line in the shell

@@ -513,25 +513,46 @@ ai() (
     fi
   }
 
-  # True when $1 is a readable JSON file with a client_email (a service
-  # account key). Never prints anything, so the key stays out of the output.
+  # True when the JSON on stdin is a service account key: type service_account
+  # plus a non-empty client_email and private_key (the check gtm_common.py
+  # does too). Never prints anything, so the key stays out of the output.
+  function _gtm_key_stdin_valid() {
+    if type -P jq >/dev/null 2>&1; then
+      jq -e '.type == "service_account" and (.client_email | strings | length > 0) and (.private_key | strings | length > 0)' >/dev/null 2>&1
+    elif type -P python3 >/dev/null 2>&1; then
+      python3 -I -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if d.get("type") == "service_account" and d.get("client_email") and d.get("private_key") else 1)' >/dev/null 2>&1
+    else
+      local text
+      text=$(cat)
+      printf '%s' "$text" | grep -q '"type"[[:space:]]*:[[:space:]]*"service_account"' &&
+        printf '%s' "$text" | grep -q '"client_email"' &&
+        printf '%s' "$text" | grep -q '"private_key"'
+    fi
+  }
+
+  # True when $1 is a readable file holding a service account key.
   function _gtm_key_valid() {
     [ -f "$1" ] || return 1
+    _gtm_key_stdin_valid < "$1"
+  }
+
+  # Prints the client_email of the key JSON on stdin (never the rest of it).
+  function _gtm_key_email() {
     if type -P jq >/dev/null 2>&1; then
-      jq -e '.client_email | strings | length > 0' "$1" >/dev/null 2>&1
+      jq -r '.client_email // empty' 2>/dev/null
     elif type -P python3 >/dev/null 2>&1; then
-      python3 -I -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("client_email") else 1)' "$1" >/dev/null 2>&1
-    else
-      grep -q '"client_email"' "$1" 2>/dev/null
+      python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("client_email", ""))' 2>/dev/null
     fi
   }
 
   # Makes sure the GTM scripts find the Google service account key (lv-reporting)
-  # at the fixed location. Asks for a path, checks that it is a service account
-  # key and copies it (chmod 600). The contents are never printed, and a missing
-  # terminal, empty answer or invalid file only leads to a hint: the install goes on.
+  # at the fixed location. Asks for the whole JSON, pasted silently (a path
+  # still works), checks that it is a service account key and saves it with
+  # mode 600. The contents are never printed or written anywhere else, and a
+  # missing terminal, empty answer or invalid key only leads to a hint: the
+  # install goes on.
   function _setup_gtm_key() {
-    local hint="Put the key in ${__blue}${gtm_key_file/#$HOME/~}${__reset} (or point ${__bold}GTM_SERVICE_ACCOUNT_FILE${__reset} at it) before using the skill. Ask a colleague for it; it never goes in a repo."
+    local hint="Keep the key in a password manager (e.g. Apple Passwords, item lv-reporting) and paste the whole JSON when the CLI asks for it, or put it in ${__blue}${gtm_key_file/#$HOME/~}${__reset} yourself (or point ${__bold}GTM_SERVICE_ACCOUNT_FILE${__reset} at it). It never goes in a repo or a chat."
 
     echo
     if _gtm_key_valid "$gtm_key_file"; then
@@ -540,35 +561,52 @@ ai() (
     fi
 
     echo -e "The GTM skill needs the Google service account key (lv-reporting)."
-    local path rc=0
-    path=$(_ask_path "Path to the service account key (Enter to skip) [${gtm_key_file/#$HOME/~}]: ") || rc=$?
+    echo -e "Get it from your password manager and paste the whole JSON (nothing is shown while you paste). Enter on an empty line skips this."
+    local answer rc=0
+    answer=$(_ask_secret_input "Service account JSON: ") || rc=$?
     if [ "$rc" -eq 2 ]; then
       echo -e "No terminal to ask on. $hint"
       return 0
     fi
-    if [ -z "$path" ]; then
+    if [ -z "$answer" ]; then
       echo -e "Skipped. $hint"
       return 0
     fi
-    path="${path/#\~/$HOME}"
 
-    if [ ! -f "$path" ]; then
-      echo -e "${__red}File not found:${__reset} $path. $hint"
-      return 0
-    fi
-    if ! _gtm_key_valid "$path"; then
-      echo -e "${__red}That is not a service account key${__reset} (no valid JSON with a client_email): $path. $hint"
-      return 0
-    fi
+    case "$answer" in
+      /*|\~*)
+        # A path instead of the JSON: the old way, still supported.
+        local path="${answer/#\~/$HOME}"
+        if [ ! -f "$path" ]; then
+          echo -e "${__red}File not found:${__reset} $path. $hint"
+          return 0
+        fi
+        if ! _gtm_key_valid "$path"; then
+          echo -e "${__red}That is not a service account key${__reset} (needs type service_account, client_email and private_key): $path. $hint"
+          return 0
+        fi
+        if [ "$path" -ef "$gtm_key_file" ]; then
+          echo -e "${__green}✓${__reset} GTM service account key found at ${gtm_key_file/#$HOME/~}"
+          return 0
+        fi
+        mkdir -p "$(dirname "$gtm_key_file")"
+        (umask 077; cp "$path" "$gtm_key_file")
+        chmod 600 "$gtm_key_file"
+        echo -e "${__green}Saved${__reset} the key in ${gtm_key_file/#$HOME/~}"
+        return 0
+        ;;
+    esac
 
-    if [ "$path" -ef "$gtm_key_file" ]; then
-      echo -e "${__green}✓${__reset} GTM service account key found at ${gtm_key_file/#$HOME/~}"
+    if ! printf '%s\n' "$answer" | _gtm_key_stdin_valid; then
+      echo -e "${__red}That is not a service account key${__reset} (needs valid JSON with type service_account, client_email and private_key). Nothing was saved. $hint"
       return 0
     fi
     mkdir -p "$(dirname "$gtm_key_file")"
-    (umask 077; cp "$path" "$gtm_key_file")
+    (umask 077; printf '%s\n' "$answer" > "$gtm_key_file")
     chmod 600 "$gtm_key_file"
-    echo -e "${__green}Saved${__reset} the key in ${gtm_key_file/#$HOME/~}"
+    local email
+    email=$(printf '%s\n' "$answer" | _gtm_key_email)
+    echo -e "${__green}Saved${__reset} the key${email:+ for $email} in ${gtm_key_file/#$HOME/~}"
   }
 
   # Installs the optional GTM/GA4 skill (several files + a venv). When it is

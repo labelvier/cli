@@ -3,7 +3,7 @@ name: gtm
 description: Google Tag Manager bekijken en (later) uitrollen, en Google Analytics 4 alleen-lezen uitlezen, via het Label Vier service account. Gebruik bij vragen over GTM-accounts, containers, tags, triggers of variabelen, of over GA4-cijfers zoals best bekeken pagina's.
 ---
 
-<!-- labelvier-ai-version: 1 -->
+<!-- labelvier-ai-version: 2 -->
 
 # GTM-skill
 
@@ -12,7 +12,9 @@ Werkt via het Google service account `lv-reporting` en de Tag Manager API v2. Ge
 ## Sleutel
 
 - Pad: env `GTM_SERVICE_ACCOUNT_FILE`, standaard `~/.config/labelvier/lv-reporting.json`.
-- De sleutel wordt niet door de CLI of deze skill verspreid en staat **nooit** in een repo.
+- De sleutel wordt niet door de CLI of deze skill verspreid en staat **nooit** in een repo of chat.
+- Ophalen: bewaar de volledige JSON in een wachtwoordmanager (bijv. Apple Passwords, item `lv-reporting`). De CLI-installatie voor Claude vraagt erom en je plakt de hele JSON in de terminal (er wordt niets getoond); de CLI controleert hem en slaat hem op met rechten 600. Een pad invullen werkt ook.
+- Ontbreekt de sleutel? Draai de Claude-installatie van de CLI opnieuw.
 
 ## Scopes
 

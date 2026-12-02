@@ -628,7 +628,7 @@ gtm_key_json() {
   mkdir -p "$(dirname "$src")"
   gtm_key_json "$src"
 
-  run_ai_with '_confirm() { return 0; }; _ask_path() { echo "'"$src"'"; }' claude install < /dev/null
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "'"$src"'"; }' claude install < /dev/null
   [ "$status" -eq 0 ]
   local dest="$HOME/.config/labelvier/lv-reporting.json"
   cmp -s "$src" "$dest"
@@ -641,9 +641,49 @@ gtm_key_json() {
   stub_toolchain
   gtm_key_json "$HOME/mykey.json"
 
-  run_ai_with '_confirm() { return 0; }; _ask_path() { echo "~/mykey.json"; }' claude install < /dev/null
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "~/mykey.json"; }' claude install < /dev/null
   [ "$status" -eq 0 ]
   cmp -s "$HOME/mykey.json" "$HOME/.config/labelvier/lv-reporting.json"
+}
+
+@test "ai claude install saves a pasted multi-line service account JSON (mode 600, never printed)" {
+  stub_toolchain
+  local json
+  json=$(printf '{\n  "type": "service_account",\n  "client_email": "lv@example.iam.gserviceaccount.com",\n  "private_key": "SECRET-KEY-VALUE"\n}')
+  printf '%s\n' "$json" > "$BATS_TEST_TMPDIR/expected.json"
+
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { cat "'"$BATS_TEST_TMPDIR"'/expected.json"; }' claude install < /dev/null
+  [ "$status" -eq 0 ]
+  local dest="$HOME/.config/labelvier/lv-reporting.json"
+  cmp -s "$BATS_TEST_TMPDIR/expected.json" "$dest"
+  [ "$(stat -f '%Lp' "$dest" 2>/dev/null || stat -c '%a' "$dest")" = "600" ]
+  assert_output_contains "Saved the key"
+  assert_output_contains "~/.config/labelvier/lv-reporting.json"
+  refute_output_contains "SECRET-KEY-VALUE"
+  # Nothing else on disk holds the key either.
+  [ -z "$(grep -rl "SECRET-KEY-VALUE" "$HOME" "$BATS_TEST_TMPDIR" 2>/dev/null | grep -v -e "lv-reporting.json" -e "expected.json")" ]
+}
+
+@test "ai claude install does not save pasted JSON that is no service account key" {
+  stub_toolchain
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "{\"type\":\"authorized_user\",\"client_email\":\"a@b.c\",\"private_key\":\"SECRET-KEY-VALUE\"}"; }' claude install < /dev/null
+  [ "$status" -eq 0 ]
+  assert_output_contains "That is not a service account key"
+  assert_output_contains "Nothing was saved"
+  refute_output_contains "SECRET-KEY-VALUE"
+  [ ! -e "$HOME/.config/labelvier/lv-reporting.json" ]
+
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "{\"type\":\"service_account\",\"client_email\":\"a@b.c\"}"; }' claude install < /dev/null
+  [ "$status" -eq 0 ]
+  assert_output_contains "That is not a service account key"
+  [ ! -e "$HOME/.config/labelvier/lv-reporting.json" ]
+
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "{\"type\": SECRET-KEY-VALUE"; }' claude install < /dev/null
+  [ "$status" -eq 0 ]
+  assert_output_contains "That is not a service account key"
+  refute_output_contains "SECRET-KEY-VALUE"
+  [ ! -e "$HOME/.config/labelvier/lv-reporting.json" ]
+  [ -f "$GTM_DIR/SKILL.md" ]
 }
 
 @test "ai claude install does not ask when a valid key is already in place" {
@@ -651,7 +691,7 @@ gtm_key_json() {
   mkdir -p "$HOME/.config/labelvier"
   gtm_key_json "$HOME/.config/labelvier/lv-reporting.json"
 
-  run_ai_with '_confirm() { return 0; }; _ask_path() { echo "ASKED"; }' claude install < /dev/null
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "ASKED"; }' claude install < /dev/null
   [ "$status" -eq 0 ]
   assert_output_contains "GTM service account key found at ~/.config/labelvier/lv-reporting.json"
   refute_output_contains "ASKED"
@@ -660,7 +700,7 @@ gtm_key_json() {
 
 @test "ai claude install carries on when the key path does not exist" {
   stub_toolchain
-  run_ai_with '_confirm() { return 0; }; _ask_path() { echo "/nonexistent/key.json"; }' claude install < /dev/null
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "/nonexistent/key.json"; }' claude install < /dev/null
   [ "$status" -eq 0 ]
   assert_output_contains "File not found: /nonexistent/key.json"
   [ ! -e "$HOME/.config/labelvier/lv-reporting.json" ]
@@ -672,14 +712,14 @@ gtm_key_json() {
   stub_toolchain
   local bad="$BATS_TEST_TMPDIR/bad.json"
   echo 'not json, SECRET-KEY-VALUE' > "$bad"
-  run_ai_with '_confirm() { return 0; }; _ask_path() { echo "'"$bad"'"; }' claude install < /dev/null
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "'"$bad"'"; }' claude install < /dev/null
   [ "$status" -eq 0 ]
   assert_output_contains "That is not a service account key"
   refute_output_contains "SECRET-KEY-VALUE"
   [ ! -e "$HOME/.config/labelvier/lv-reporting.json" ]
 
   echo '{"private_key":"SECRET-KEY-VALUE"}' > "$bad"
-  run_ai_with '_confirm() { return 0; }; _ask_path() { echo "'"$bad"'"; }' claude install < /dev/null
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo "'"$bad"'"; }' claude install < /dev/null
   [ "$status" -eq 0 ]
   assert_output_contains "That is not a service account key"
   refute_output_contains "SECRET-KEY-VALUE"
@@ -688,9 +728,9 @@ gtm_key_json() {
 
 @test "ai claude install skips the key question on empty input" {
   stub_toolchain
-  run_ai_with '_confirm() { return 0; }; _ask_path() { echo ""; }' claude install < /dev/null
+  run_ai_with '_confirm() { return 0; }; _ask_secret_input() { echo ""; }' claude install < /dev/null
   [ "$status" -eq 0 ]
-  assert_output_contains "Skipped. Put the key in ~/.config/labelvier/lv-reporting.json"
+  assert_output_contains "Skipped. Keep the key in a password manager (e.g. Apple Passwords, item lv-reporting) and paste the whole JSON when the CLI asks for it, or put it in ~/.config/labelvier/lv-reporting.json"
   [ ! -e "$HOME/.config/labelvier/lv-reporting.json" ]
 }
 
@@ -698,7 +738,7 @@ gtm_key_json() {
   stub_toolchain
   run_ai_with '_confirm() { return 0; }' claude install < /dev/null
   [ "$status" -eq 0 ]
-  assert_output_contains "No terminal to ask on. Put the key in ~/.config/labelvier/lv-reporting.json"
+  assert_output_contains "No terminal to ask on. Keep the key in a password manager (e.g. Apple Passwords, item lv-reporting) and paste the whole JSON when the CLI asks for it, or put it in ~/.config/labelvier/lv-reporting.json"
   assert_output_contains "GTM_SERVICE_ACCOUNT_FILE"
   [ ! -e "$HOME/.config/labelvier/lv-reporting.json" ]
 }
