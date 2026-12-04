@@ -52,8 +52,28 @@ make_engine() {
   [ "$(plain_output)" = "$CLI_ROOT/bin/l4-darwin-x64" ]
 }
 
-@test "Linux has no bundled binary" {
+@test "Linux x86_64 gets the linux x64 binary" {
   stub_uname Linux x86_64
+  run_cli tools _engine_bin
+  [ "$status" -eq 0 ]
+  [ "$(plain_output)" = "$CLI_ROOT/bin/l4-linux-x64" ]
+}
+
+@test "Linux aarch64 gets the linux arm64 binary" {
+  stub_uname Linux aarch64
+  run_cli tools _engine_bin
+  [ "$status" -eq 0 ]
+  [ "$(plain_output)" = "$CLI_ROOT/bin/l4-linux-arm64" ]
+}
+
+@test "an unknown OS has no bundled binary" {
+  stub_uname FreeBSD x86_64
+  run_cli tools _engine_bin
+  [ "$status" -ne 0 ]
+}
+
+@test "an unknown architecture has no bundled binary" {
+  stub_uname Linux riscv64
   run_cli tools _engine_bin
   [ "$status" -ne 0 ]
 }
@@ -89,7 +109,7 @@ make_engine() {
 }
 
 @test "without a binary for this machine compile falls back to the old engine" {
-  stub_uname Linux x86_64
+  stub_uname FreeBSD x86_64
   make_engine "$TEST_TMP/node_modules/.bin/l4"
   run_cli tools compile build --prod
   [ "$status" -eq 0 ]
@@ -98,7 +118,7 @@ make_engine() {
 }
 
 @test "the old engine finds the theme's node_modules/.bin (gulp) on the PATH" {
-  stub_uname Linux x86_64
+  stub_uname FreeBSD x86_64
   make_project "THEME_FOLDER_NAME=demo"
   unset L4_BIN
   mkdir -p "$THEME/node_modules/.bin"
@@ -117,7 +137,7 @@ make_engine() {
 }
 
 @test "without a binary and without the old engine compile fails" {
-  stub_uname Linux x86_64
+  stub_uname FreeBSD x86_64
   run_cli tools compile
   [ "$status" -eq 1 ]
   assert_output_contains "The old engine is not installed either"
@@ -183,8 +203,7 @@ make_project() {
   refute_stub_called "^engine"
 }
 
-@test "the bundled binary runs on this Mac" {
-  [ "$(uname -s)" = "Darwin" ] || skip "macOS only"
+@test "the bundled binary runs on this machine" {
   run_cli tools compile --version
   [ "$status" -eq 0 ]
   assert_output_contains "l4 "

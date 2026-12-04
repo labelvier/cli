@@ -11,16 +11,21 @@ tools() (
   }
 
   # Prints the path of the bundled engine binary for this machine, or fails
-  # when there is none for this OS or architecture (only macOS for now).
+  # when there is none for this OS or architecture (macOS and Linux, WSL2
+  # included; the Linux binaries are static, so they run on any distribution).
   function _engine_bin() {
-    [ "$(uname -s)" = "Darwin" ] || return 1
-    local arch
-    case "$(uname -m)" in
-      arm64|aarch64) arch="arm64" ;;
-      x86_64) arch="x64" ;;
+    local os arch
+    case "$(uname -s)" in
+      Darwin) os="darwin" ;;
+      Linux) os="linux" ;;
       *) return 1 ;;
     esac
-    local bin="$__dir/bin/l4-darwin-$arch"
+    case "$(uname -m)" in
+      arm64|aarch64) arch="arm64" ;;
+      x86_64|amd64) arch="x64" ;;
+      *) return 1 ;;
+    esac
+    local bin="$__dir/bin/l4-$os-$arch"
     [ -x "$bin" ] || return 1
     echo "$bin"
   }

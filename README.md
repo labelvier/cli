@@ -89,8 +89,9 @@ labelvier starterkit install
 
 ### Starter kit engine (beta)
 
-The CLI ships the Rust starter kit engine (`l4`) for macOS in `bin/`:
-`l4-darwin-arm64` (Apple Silicon) and `l4-darwin-x64` (Intel). Run it from the
+The CLI ships the Rust starter kit engine (`l4`) for macOS and Linux in `bin/`:
+`l4-darwin-arm64` (Apple Silicon), `l4-darwin-x64` (Intel), `l4-linux-x64` and
+`l4-linux-arm64` (static, so any distribution and WSL2). Run it from the
 project root or from the theme folder:
 
 ```sh
