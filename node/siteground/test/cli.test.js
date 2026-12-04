@@ -541,6 +541,29 @@ test('site:login: prints the one-time admin link when stdout is not a terminal, 
 	assert.equal(missing.stderr, 'Error: Domain is required, e.g. labelvier siteground site:info example.com\n');
 });
 
+test('mail:login: prints the webmail login link for an address, --email for a parked domain; never guesses a mailbox', async () => {
+	const r = await run(['mail:login', 'Info@analytics.labelvier.dev'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.equal(r.stdout, 'https://c1103939.sgvps.net/webmail/mail?token=wmtoken%2B1\n');
+	assert.match(r.stderr, /✔ 2 mailbox\(es\)/);
+	assert.doesNotMatch(r.stderr, /wmtoken/, 'the link never shows up in the progress output');
+	const post = requests().find((x) => x.url.endsWith('/auth/webapp-autologin'));
+	assert.equal(post.body.email, 'info@analytics.labelvier.dev');
+	assert.equal(post.body.server_hostname, 'c1103939.sgvps.net');
+	assert.ok(post.body.token, 'sends the site token');
+
+	const parked = await run(['mail:login', 'analytics.labelvier.dev', '--email', 'admin@park.labelvier.dev'], { env: loggedIn() });
+	assert.equal(parked.code, 0, parked.stderr);
+	assert.equal(requests().filter((x) => x.url.endsWith('/auth/webapp-autologin')).at(-1).body.email, 'admin@park.labelvier.dev');
+
+	const before = requested().filter((c) => c === 'POST /auth/webapp-autologin').length;
+	const several = await run(['mail:login', 'analytics.labelvier.dev'], { env: loggedIn() });
+	assert.equal(several.stderr.split('\n').at(-2), 'Error: More than one mailbox, pick one with --email: admin@park.labelvier.dev, info@analytics.labelvier.dev');
+	const unknown = await run(['mail:login', 'sales@analytics.labelvier.dev'], { env: loggedIn() });
+	assert.match(unknown.stderr, /Error: No mailbox "sales@analytics\.labelvier\.dev"/);
+	assert.equal(requested().filter((c) => c === 'POST /auth/webapp-autologin').length, before, 'no login without a known mailbox');
+});
+
 test('site:db-password: refuses without --yes when there is no terminal; with --yes saves, then changes', async () => {
 	const refused = await run(['site:db-password', 'analytics.labelvier.dev'], { env: loggedIn() });
 	assert.equal(refused.code, 1);

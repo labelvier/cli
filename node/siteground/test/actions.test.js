@@ -32,6 +32,8 @@ import {
 	createDatabase,
 	rotateDbPassword,
 	pickDbUser,
+	mailboxes,
+	pickMailbox,
 	serverPhpVersions,
 	parsePhpVersion,
 	phpLabel,
@@ -459,6 +461,18 @@ test('createDatabase(): database, user with a generated password, grant; progres
 	assert.match(db.password, /a1!$/);
 	assert.deepEqual(st.calls, [['createDatabase', 'shop'], ['createDbUser', 'shop', db.password], ['grantAll', 1, 2]]);
 	assert.deepEqual(texts, ['Creating database "shop"…', 'Creating database user "shop"…', 'Granting privileges…']);
+});
+
+test('mailboxes() + pickMailbox(): sorted lowercase addresses; the sole mailbox or the named one, never a guess', async () => {
+	const st = fakeSt({ emailAccounts: [{ name: 'info', domain_name: 'x.nl' }, { name: 'Admin', domain_name: 'park.nl' }] });
+	const addresses = await mailboxes(st);
+	assert.deepEqual(addresses, ['admin@park.nl', 'info@x.nl']);
+	assert.deepEqual(await mailboxes(fakeSt({ emailAccounts: null })), []);
+	assert.equal(pickMailbox(['info@x.nl']), 'info@x.nl');
+	assert.equal(pickMailbox(addresses), null, 'several and none named: the caller asks');
+	assert.equal(pickMailbox(addresses, 'Info@X.nl'), 'info@x.nl');
+	assert.throws(() => pickMailbox(addresses, 'sales@x.nl'), /No mailbox "sales@x\.nl" \(found: admin@park\.nl, info@x\.nl\)/);
+	assert.throws(() => pickMailbox([]), /This site has no mailboxes/);
 });
 
 test('pickDbUser(): the sole user, or --user by name or label; never guesses', () => {

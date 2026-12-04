@@ -24,6 +24,7 @@ labelvier siteground site:ssl x.labelvier.dev        # after DNS points to the s
 labelvier siteground site:alias x.nl --add y.nl --ssl  # park y.nl on x.nl + Let's Encrypt (later: site:ssl x.nl --alias y.nl; plain site:ssl x.nl asks for aliases without SSL, --aliases = yes)
 labelvier siteground site:memcached|site:ssh-key|site:ssh|site:db x.labelvier.dev
 labelvier siteground site:login x.labelvier.dev [--print] [--admin-domain labelvier.nl|any]   # domain or URL; admin panel (WordPress) via a one-time auto-login link, as the first @labelvier.nl admin when there is one
+labelvier siteground mail:login info@x.labelvier.dev [--print]   # webmail of a mailbox without its password; a domain asks which mailbox, --email <address> for one on a parked domain
 labelvier siteground site:cron x.labelvier.dev [--add "<command>" --at "* * * * *" | --remove <id>]
 labelvier siteground site:backup x.labelvier.dev [--create [--name "<label>"]]   # list backups / make an on-demand one
 labelvier siteground account:stats Albatros [--days 31 --top 15 --sort cpu|exec]   # which site eats CPU / executions
@@ -174,6 +175,8 @@ Writes return `task_id`; when the HTTP status is `202`, poll `GET /task/{id}` un
 | Cron | `GET /cron`; `POST /cron` `{"cmd","min","hour","day","mon","dow"}`; `PUT /cron/{id}` (same body); `DELETE /cron/{id}` | crontab fields as strings; the UI sends dow `7` as `0`. Only route to cron on SiteGround: SSH has no `crontab`. Notification email: `GET/POST /cron-notify` (not used). GET + payload taken from the bundle; POST/DELETE not yet verified live |
 | WordPress installs | `GET /wordpress` | `id`, `app` (`wordpress`/`woocommerce`), `app_url`, `admin_url`, `path`, `is_staging`, plugins/themes |
 | WP auto-login | `PUT /wordpress/{id}?auto_login=1` body `{}` | → `data.autologin_url` = one-time `http://<domain>/wp_auto_login_<hash>.php` (treat as secret). "Log in to admin panel" in Site Tools |
+| Mailboxes | `GET /email` | `id`, `name`, `domain_name` (address = `name@domain_name`). Used by `mail:login`, verified live 2026-12-04 |
+| Webmail auto-login | uapi `POST /auth/webapp-autologin` `{"email","token":"<site token>","server_hostname":"<api_url>"}` with the **client** token → `data.web_app_token`; open `https://<api_url>/webmail/mail?token=<web_app_token>` | "Log in to Webmail" in Site Tools (Email > Accounts). The link is a login: treat as secret. Used by `mail:login`, verified live 2026-12-04; token lifetime unknown |
 | File manager | `GET /dir?id=/example.com/public_html` (list: `n` name, `t` d/f, `p` perms); `GET /file?filename=<path>` (raw file, not JSON); `POST /file?filename=<path>` multipart field `file` (save) | paths start with the site folder (`/<domain_name>/<docroot>/…`). Used by `site:login` to patch the auto-login script |
 | Backups | `GET /backup` → `[{id, ts_start (unix s), instant_backup (1 manual / 0 system), instant_label}]`; `POST /backup` `{"instant_label"}` (required in the UI form; capped by `features.max_user_backups` in `GET /endpoint`); `DELETE /backup/{id}` (manual only, not used) | Taken from the Site Tools bundle, **not verified live**. Hourly tracks: `GET /backup?track=<id>` (`/backup-track`, premium) and restore via `/backup-restore*`: not used. `site:backup --create` without `--name` uses `cli-YYYY-MM-DD-HHMM` (local time, like the list); it polls the task for up to 30 min (`SG_TASK_ATTEMPTS` / `SG_TASK_INTERVAL_MS` override this, used by tests) and on a time-out reports that the backup is still running instead of failing |
 | PHP versions | `GET /php-version` | `[{id: 83, version: "PHP 8.3.35", default?, recommended?, mod_php}]` |
@@ -181,7 +184,7 @@ Writes return `task_id`; when the HTTP status is `202`, poll `GET /task/{id}` un
 
 `wp_auto_login_<hash>.php` (written by the PUT above, deletes itself on first run, ignored after 30 min) logs in as `get_users(['role'=>'administrator'])[0]`: no API parameter picks another user (`GET /wordpress-user?id=` only lists login names, for the change-password dialog). `site:login` therefore rewrites that line through the File Manager API before the link is opened (`preferAdminDomain` in `actions.js`): first administrator whose email ends in `@labelvier.nl` (`--admin-domain`, `any` = untouched), falling back to SiteGround's pick with a warning when reading/writing fails or the script changed shape.
 
-Other resources in the bundle: backup-restore*, dns-*, email*, ftp, location-* (redirects, protect, IP block),
+Other resources in the bundle: backup-restore*, dns-*, email* (forwarders, filters, autoresponders), ftp, location-* (redirects, protect, IP block),
 php-variable/extension, wordpress (incl. staging), webstats, errorlogs/accesslogs.
 
 ## Research method (for next time)
