@@ -2,7 +2,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { saveSession, saveLoginEnv, SESSION_FILE, ENV_FILE, decodeJwt, loadLoginEnv } from './session.js';
+import { saveSession, saveLoginEnv, SESSION_FILE, ENV_FILE, decodeJwt, loadLoginEnv, secondsLeft } from './session.js';
 import { totp } from './totp.js';
 import { confirm, ask, askSecret } from '../../lib/prompt.js';
 
@@ -107,19 +107,12 @@ export async function interactiveLogin({ timeoutMs = 15 * 60_000 } = {}) {
 
 	let session;
 	try {
-		const handle = await page.waitForFunction(
-			() => {
-				try {
-					const s = JSON.parse(localStorage.getItem('ua_session') || 'null')?.session;
-					return s?.refreshToken && s?.token ? { token: s.token, refreshToken: s.refreshToken } : null;
-				} catch {
-					return null;
-				}
-			},
-			null,
-			{ timeout: timeoutMs, polling: 1000 },
-		);
-		session = await handle.jsonValue();
+		// Read in Node, not with page.waitForFunction: the expiry check needs decodeJwt, and a navigation
+		// in the middle of a read just means "nothing yet".
+		session = await waitForSession(() => {
+			if (page.isClosed()) throw new Error('Browser window closed before the login finished.');
+			return page.evaluate(() => localStorage.getItem('ua_session')).catch(() => null);
+		}, { timeoutMs });
 	} finally {
 		clearInterval(timer);
 		await context.close().catch(() => {});
@@ -128,6 +121,39 @@ export async function interactiveLogin({ timeoutMs = 15 * 60_000 } = {}) {
 	await saveSession(session);
 	const exp = new Date(decodeJwt(session.refreshToken).exp * 1000);
 	console.log(`Session saved to ${SESSION_FILE}. Valid until ${exp.toLocaleString()}.`);
+}
+
+/**
+ * The session in the SPA's localStorage value ("ua_session"), or null when there is none yet or its
+ * refresh token is expired. The browser profile is kept between logins, so right after the page opens
+ * the value is still the session of the previous login. Taking that one saved a dead session while
+ * the login in the window went fine.
+ */
+export function pickSession(raw) {
+	let s;
+	try {
+		s = JSON.parse(raw || 'null')?.session;
+	} catch {
+		return null;
+	}
+	if (!s?.token || !s?.refreshToken) return null;
+	try {
+		if (secondsLeft(s.refreshToken) <= 0) return null;
+	} catch {
+		return null; // not a JWT: nothing the client can refresh with
+	}
+	return { token: s.token, refreshToken: s.refreshToken };
+}
+
+/** Poll `read()` (the raw "ua_session" value, or null) until it holds a usable session. */
+export async function waitForSession(read, { timeoutMs = 15 * 60_000, intervalMs = 1000 } = {}) {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const session = pickSession(await read());
+		if (session) return session;
+		if (Date.now() + intervalMs > deadline) throw new Error(`No login within ${Math.round(timeoutMs / 60_000)} min. Run "labelvier siteground login" again.`);
+		await new Promise((resolve) => setTimeout(resolve, intervalMs));
+	}
 }
 
 /**

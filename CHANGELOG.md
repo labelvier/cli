@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `siteground login` no longer saves the expired session of a previous login. The browser profile is kept between logins, so the old session was still in the page when the login started; the command took that one and reported "Session saved" while `session:status` stayed expired. It now waits for a session whose refresh token is still valid.
+
 ## [1.10.0] - 2026-11-27
 
 ### Added
