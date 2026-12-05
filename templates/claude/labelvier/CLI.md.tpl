@@ -27,6 +27,7 @@ Read that help before you guess flags. Missing arguments are asked for interacti
 | `ssh alias\|list\|search\|remove` | Manage Host aliases in `~/.ssh/config` |
 | `storage summary <host>` | Disk usage on a server; `convert-to-webp <host>` for uploads; `cleanup` for leftover dumps |
 | `migrate start\|staging\|load\|sync-status` | Move a site from a VPS or localhost to SiteGround |
+| `superstart [doctor\|validate\|init\|fresh\|db]` | Run a project locally after `git clone`, driven by its `.starterkit.yml` (see below) |
 | `starterkit install\|update\|fix-permissions` | Set up or update a Starter Kit project |
 | `woocommerce add\|remove` | WooCommerce SCSS compilation in the theme |
 | `zed autocomplete` | PHP autocompletion for the Zed editor |
@@ -34,6 +35,15 @@ Read that help before you guess flags. Missing arguments are asked for interacti
 | `ai check\|update`, `ai claude install`, `ai mistral install` | AI tooling and these instruction files |
 | `core update` | Update the CLI itself |
 | `changelog` | What changed in the CLI |
+
+## Superstart
+
+`labelvier superstart` runs a project locally: doctor, `.env` from the template, `npm ci`/`composer install`, `docker compose up`, dev server. Each step skips itself when done, so it is safe to repeat.
+
+- The project needs a `.starterkit.yml` in its root (`superstart init` writes one). `superstart validate` checks it; the contract is in `docs/superstart.md` of the CLI repo.
+- Exit code 3 means a key under `env.required` is empty in `.env`. Tell the user which keys: they fill in secrets themselves (test keys only). Never guess, generate or fetch secret values.
+- Without a terminal, pass `--no-run` so it does not block on the dev server.
+- `superstart fresh` and `superstart db` empty the local database. Ask the user before running them, and only then pass `--yes`.
 
 ## SiteGround
 
@@ -79,4 +89,4 @@ No SSH alias yet? Run `labelvier siteground site:ssh-key <domain>` first.
 
 ## Safety
 
-Many commands change remote servers, git branches or paid hosting. Never run them just to test or explore. Ask the user first for: `deploy`, `release finish`, `create-site`, `site:*` writes (including `site:backup --create`, `site:db-password` and `site:alias --add`), `site:cron --add/--remove`, `gitops setup`, `cron deploy`, `migrate`, `storage cleanup`, `storage convert-to-webp` and `uptime-kuma add/pause/resume/delete/update`. Reading commands (`--help`, `accounts`, `sites`, `site:info`, `site:cron`, `site:backup` and `site:alias` without flags, `gitops status`, `deploy log`, `ssh list`, `uptime-kuma list/session:status`) are safe.
+Many commands change remote servers, git branches or paid hosting. Never run them just to test or explore. Ask the user first for: `superstart fresh/db`, `deploy`, `release finish`, `create-site`, `site:*` writes (including `site:backup --create`, `site:db-password` and `site:alias --add`), `site:cron --add/--remove`, `gitops setup`, `cron deploy`, `migrate`, `storage cleanup`, `storage convert-to-webp` and `uptime-kuma add/pause/resume/delete/update`. Reading commands (`--help`, `superstart doctor/validate`, `accounts`, `sites`, `site:info`, `site:cron`, `site:backup` and `site:alias` without flags, `gitops status`, `deploy log`, `ssh list`, `uptime-kuma list/session:status`) are safe.

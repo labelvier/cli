@@ -1,0 +1,17 @@
+{
+  "name": "superstart-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run any Label Vier project locally with one command, driven by the .starterkit.yml manifest in the project root",
+  "type": "module",
+  "scripts": {
+    "superstart": "node src/cli.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}
