@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `siteground mail:login <domain|email>` opens the webmail of a mailbox in the browser without its password, like "Log in to Webmail" in Site Tools. With a domain it asks which mailbox when the site has several; `--email <address>` picks one (also for a mailbox on a parked domain) and `--print` prints the link instead of opening it.
+
+### Changed
+- The `CLI.md` instructions for AI agents (version 7) describe this. Run `labelvier ai update` to get them.
+
 ## [1.10.0] - 2026-11-27
 
 ### Added
