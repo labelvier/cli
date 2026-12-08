@@ -40,6 +40,8 @@ const domains = [
 	{ id: 1, name: 'analytics.labelvier.dev', main: 1, domain_type: 'main_domain', cert_id: 5, settings: { https_enforce: 0, https_rewrite_links: 0 } },
 	{ id: 2, name: 'park.labelvier.dev', main: 0, domain_type: 'alias', alias_to: 'analytics.labelvier.dev', cert_id: null, settings: { https_enforce: 0 } },
 ];
+// The WordPress install of analytics.labelvier.dev, with SiteGround's autoupdate switches (PUT /app/3 changes them).
+const wpApp = { id: 3, app: 'wordpress', app_url: 'https://analytics.labelvier.dev/', path: '/', domain_name: 'analytics.labelvier.dev', docroot: 'public_html', is_staging: 0, scheduled_for_update: 1, scheduled_minor: 1, scheduled_wp_plugins: 0 };
 const siteTools = {
 	'GET /backup': [
 		{ id: 11, ts_start: 1767225600, instant_backup: 0, instant_label: '' },
@@ -53,7 +55,7 @@ const siteTools = {
 	'PUT /domain-all/1': {},
 	'PUT /domain-all/2': {},
 	'PUT /domain-all/3': {},
-	'GET /wordpress': [{ id: 3, app: 'wordpress', app_url: 'https://analytics.labelvier.dev/', path: '/', domain_name: 'analytics.labelvier.dev', docroot: 'public_html' }],
+	'GET /wordpress': [wpApp],
 	'PUT /wordpress/3?auto_login=1': { autologin_url: 'http://analytics.labelvier.dev/wp_auto_login_abc.php' },
 	'GET /db-mysql_user': [{ id: 4, label: 'wp', name: 'uabc123' }],
 	'PUT /db-mysql_user/4': {},
@@ -97,6 +99,12 @@ globalThis.fetch = async (url, init = {}) => {
 	if (url === 'https://st.siteground.com/v1/sites/SmczellITUpKZz09/domain-alias' && method === 'POST') {
 		const { domain, alias_to } = JSON.parse(init.body);
 		domains.push({ id: domains.length + 1, name: domain, main: 0, domain_type: 'alias', alias_to, cert_id: null, settings: { https_enforce: 0 } });
+		return new Response(JSON.stringify({ status: 200, message: 'OK', data: {} }), { status: 200, headers: { 'content-type': 'application/json' } });
+	}
+	// SiteGround autoupdate switches: SG_TEST_AUTOUPDATE_OFF starts with them all off, SG_TEST_AUTOUPDATE_STUCK accepts the PUT but changes nothing.
+	if (process.env.SG_TEST_AUTOUPDATE_OFF) Object.assign(wpApp, { scheduled_for_update: 0, scheduled_minor: 0, scheduled_wp_plugins: 0 });
+	if (key === 'PUT /app/3') {
+		if (!process.env.SG_TEST_AUTOUPDATE_STUCK) Object.assign(wpApp, JSON.parse(init.body), { id: 3 });
 		return new Response(JSON.stringify({ status: 200, message: 'OK', data: {} }), { status: 200, headers: { 'content-type': 'application/json' } });
 	}
 	// File manager: the login script as SiteGround writes it (raw, not JSON), saves are accepted.

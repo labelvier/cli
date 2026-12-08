@@ -445,6 +445,7 @@ test('create-site --dry-run: walks every read step with the given options and cr
 		'SSL         no',
 		'SSH key     no',
 		'Database    created by installer',
+		'Autoupdate  SiteGround autoupdate off (our own update process)',
 		'',
 		'Dry run: nothing created.',
 		'',
@@ -554,4 +555,104 @@ test('site:db-password: refuses without --yes when there is no terminal; with --
 	assert.equal(saved.password, put.body.password);
 	assert.ok(saved.rotated_at && !saved.pending_since);
 	assert.match(r.stdout, new RegExp(`user uabc123  password ${saved.password.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+});
+
+// --- site:autoupdate ---------------------------------------------------------------------------
+
+test('site:autoupdate --help prints one description line and runs nothing', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--help'], { env: loggedIn() });
+	assert.equal(r.code, 0);
+	assert.equal(r.stdout.trimEnd().split('\n').length, 1);
+	assert.match(r.stdout, /--off/);
+	assert.deepEqual(requests(), []);
+});
+
+test('site:autoupdate: shows the switches per WordPress install and how to turn them off, changes nothing', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.equal(r.stdout, [
+		'  https://analytics.labelvier.dev/  core on, minor releases on, plugins off',
+		'Turn it off with: labelvier siteground site:autoupdate analytics.labelvier.dev --off',
+		'',
+	].join('\n'));
+	assert.ok(requests().every((q) => q.method === 'GET'));
+});
+
+test('site:autoupdate: all switches off prints "off" and no hint', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_OFF: '1' } });
+	assert.equal(r.code, 0, r.stderr);
+	assert.equal(r.stdout, '  https://analytics.labelvier.dev/  off\n');
+});
+
+test('site:autoupdate --off: PUT /app/{id} with only the switches that were on, then reads them back', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--off'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /✔ SiteGround autoupdate turned off \(https:\/\/analytics\.labelvier\.dev\/: core, minor releases\)/);
+	assert.equal(r.stdout, '  https://analytics.labelvier.dev/  off\n');
+	const put = requests().find((q) => q.method === 'PUT');
+	assert.deepEqual(put.body, { id: 3, scheduled_for_update: 0, scheduled_minor: 0 });
+	assert.deepEqual(requested().filter((x) => x.includes('/wordpress') || x.includes('/app')), ['GET /wordpress', 'PUT /app/3', 'GET /wordpress']);
+});
+
+test('site:autoupdate --off when it is already off: no PUT', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--off'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_OFF: '1' } });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /✔ SiteGround autoupdate was already off/);
+	assert.ok(!requests().some((q) => q.method === 'PUT'));
+});
+
+test('site:autoupdate --off: a switch that is still on afterwards is an error (exit 1)', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--off'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_STUCK: '1' } });
+	assert.equal(r.code, 1);
+	assert.match(r.stderr, /Error: SiteGround autoupdate is still on after the change \(https:\/\/analytics\.labelvier\.dev\/: core, minor releases\)/);
+});
+
+test('site:autoupdate: --account without --all, and a domain together with --all, are refused before any request', async () => {
+	const account = await run(['site:autoupdate', 'analytics.labelvier.dev', '--account', 'Hamerkop'], { env: loggedIn() });
+	assert.equal(account.code, 1);
+	assert.match(account.stderr, /Error: --account only works together with --all/);
+	const both = await run(['site:autoupdate', 'analytics.labelvier.dev', '--all'], { env: loggedIn() });
+	assert.equal(both.code, 1);
+	assert.match(both.stderr, /Error: Use either a domain or --all, not both/);
+	assert.ok(!requests().some((q) => q.url.includes('/wordpress')));
+});
+
+test('site:autoupdate --all: lists every site, a site that cannot be read is reported (exit 1), nothing changes', async () => {
+	const r = await run(['site:autoupdate', '--all'], { env: loggedIn() });
+	assert.equal(r.code, 1);
+	assert.match(r.stdout, /^ {2}analytics\.labelvier\.dev {2}core on, minor releases on, plugins off$/m);
+	assert.match(r.stdout, /^ {2}yoni\.care +could not read: /m);
+	assert.match(r.stdout, /SiteGround autoupdate on: 1 of 2 sites, 1 could not be read\./);
+	assert.match(r.stdout, /Turn it off with: labelvier siteground site:autoupdate --all --off/);
+	assert.ok(!requests().some((q) => q.method === 'PUT'));
+});
+
+test('site:autoupdate --all --account: only that plan; --json', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--json'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.deepEqual(JSON.parse(r.stdout), [
+		{ domain: 'analytics.labelvier.dev', installs: [{ id: 3, app_url: 'https://analytics.labelvier.dev/', is_staging: 0, on: ['scheduled_for_update', 'scheduled_minor'] }] },
+	]);
+});
+
+test('site:autoupdate --all --off without a terminal needs --yes, and changes nothing without it', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--off'], { env: loggedIn() });
+	assert.equal(r.code, 1);
+	assert.match(r.stderr, /Error: Turning off SiteGround autoupdate on 1 sites needs --yes when not run in a terminal/);
+	assert.ok(!requests().some((q) => q.method === 'PUT'));
+});
+
+test('site:autoupdate --all --off --yes: turns it off where it is on', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--off', '--yes'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /✔ analytics\.labelvier\.dev: SiteGround autoupdate turned off/);
+	assert.match(r.stdout, /Done: SiteGround autoupdate is off on 1 sites\./);
+	assert.equal(requests().filter((q) => q.method === 'PUT').length, 1);
+});
+
+test('site:autoupdate --all --off --yes: a failing site is reported, the exit code is 1', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--off', '--yes'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_STUCK: '1' } });
+	assert.equal(r.code, 1);
+	assert.match(r.stderr, /analytics\.labelvier\.dev: SiteGround autoupdate is still on after the change/);
+	assert.match(r.stdout, /Done, 1 of 1 sites failed/);
 });

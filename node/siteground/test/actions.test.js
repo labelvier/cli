@@ -43,6 +43,11 @@ import {
 	loginApps,
 	adminLoginUrl,
 	preferAdminDomain,
+	autoupdateOn,
+	describeAutoupdate,
+	disableAutoupdate,
+	describeDisabled,
+	mapLimit,
 } from '../src/actions.js';
 
 const CREDENTIALS_DIR = path.join(STATE_DIR, '.credentials');
@@ -614,4 +619,59 @@ test('adminLoginUrl(): a failing read or an unknown script only warns, the link 
 	const broken = fakeSt({ wpAutoLoginUrl: 'http://x.nl/wp_auto_login_abc.php', readFile: () => { throw new Error('404 GET /file'); } });
 	assert.equal(await adminLoginUrl(broken, APP, { adminDomain: 'example.org', onWarn: (m) => warnings.push(m) }), 'http://x.nl/wp_auto_login_abc.php');
 	assert.equal(warnings[1], '404 GET /file');
+});
+
+// --- Autoupdate -------------------------------------------------------------------
+
+test('describeAutoupdate() / autoupdateOn(): the switches that are on, "off" when none', () => {
+	const app = { scheduled_for_update: 1, scheduled_minor: '1', scheduled_wp_plugins: 0 };
+	assert.deepEqual(autoupdateOn(app), ['scheduled_for_update', 'scheduled_minor']);
+	assert.equal(describeAutoupdate(app), 'core on, minor releases on, plugins off');
+	assert.equal(describeAutoupdate({ scheduled_for_update: 0, scheduled_minor: 0, scheduled_wp_plugins: 0 }), 'off');
+	assert.deepEqual(autoupdateOn(undefined), []);
+});
+
+test('disableAutoupdate(): one PUT per install with only the switches that were on, then reads them back', async () => {
+	const before = [
+		{ id: 1, app_url: 'https://x.nl/', scheduled_for_update: 1, scheduled_minor: 0, scheduled_wp_plugins: 1 },
+		{ id: 2, app_url: 'https://staging.x.nl/', is_staging: 1, scheduled_for_update: 0, scheduled_minor: 0, scheduled_wp_plugins: 0 },
+	];
+	const after = before.map((a) => ({ ...a, scheduled_for_update: 0, scheduled_wp_plugins: 0 }));
+	let reads = 0;
+	const st = fakeSt({ wordpressApps: () => (reads++ ? after : before), updateApp: {} });
+	const results = await disableAutoupdate(st);
+	assert.deepEqual(st.calls.filter((c) => c[0] === 'updateApp'), [['updateApp', 1, { scheduled_for_update: 0, scheduled_wp_plugins: 0 }]]);
+	assert.equal(reads, 2);
+	assert.deepEqual(results.map((r) => [r.app.id, r.turnedOff]), [[1, ['scheduled_for_update', 'scheduled_wp_plugins']], [2, []]]);
+	assert.equal(results[0].app, after[0], 'the app as it is afterwards');
+	assert.equal(describeDisabled(results), 'SiteGround autoupdate turned off (https://x.nl/: core, plugins)');
+});
+
+test('disableAutoupdate(): nothing on means no PUT and no second read; no install means an empty list', async () => {
+	const st = fakeSt({ wordpressApps: [{ id: 1, scheduled_for_update: 0 }], updateApp: {} });
+	const results = await disableAutoupdate(st);
+	assert.equal(st.updateApp.mock.callCount(), 0);
+	assert.equal(st.wordpressApps.mock.callCount(), 1);
+	assert.equal(describeDisabled(results), 'SiteGround autoupdate was already off');
+	assert.equal(describeDisabled(await disableAutoupdate(fakeSt({ wordpressApps: null }))), 'No WordPress install found');
+});
+
+test('disableAutoupdate(): a switch still on after the PUT is an error naming the install and the switch', async () => {
+	const app = { id: 1, app_url: 'https://x.nl/', scheduled_for_update: 1, scheduled_wp_plugins: 1 };
+	const st = fakeSt({ wordpressApps: () => [{ ...app }], updateApp: {} });
+	await assert.rejects(disableAutoupdate(st), /SiteGround autoupdate is still on after the change \(https:\/\/x\.nl\/: core, plugins\)/);
+});
+
+test('mapLimit(): keeps the input order and never runs more than `limit` at once', async () => {
+	let running = 0;
+	let peak = 0;
+	const out = await mapLimit([30, 10, 20, 5, 15], 2, async (ms, i) => {
+		peak = Math.max(peak, ++running);
+		await new Promise((r) => setTimeout(r, ms));
+		running--;
+		return `${i}:${ms}`;
+	});
+	assert.deepEqual(out, ['0:30', '1:10', '2:20', '3:5', '4:15']);
+	assert.equal(peak, 2);
+	assert.deepEqual(await mapLimit([], 3, async () => 1), []);
 });

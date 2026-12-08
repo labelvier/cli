@@ -294,6 +294,12 @@ test('WordPress: wordpressApps lists /wordpress, wpAutoLoginUrl PUTs auto_login=
 	await assert.rejects(st.wpAutoLoginUrl(3), /No auto-login link returned for WordPress install 3/);
 });
 
+test('updateApp PUTs the fields with the app id to /app/{id}', async (t) => {
+	const { st, calls } = client(t, { 'PUT /app/2': {} });
+	await st.updateApp(2, { scheduled_for_update: 0, scheduled_wp_plugins: 0 });
+	assert.deepEqual(calls.at(-1), { ...calls.at(-1), method: 'PUT', endpoint: '/app/2', body: { id: 2, scheduled_for_update: 0, scheduled_wp_plugins: 0 } });
+});
+
 test('File manager: readFile returns the raw text, writeFile posts a multipart "file" to /file?filename=', async (t) => {
 	const calls = [];
 	t.mock.method(globalThis, 'fetch', async (url, init = {}) => {

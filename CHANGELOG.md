@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `siteground site:autoupdate <domain>` shows SiteGround's own WordPress autoupdate (core, minor releases, plugins) of every WordPress install on a site. `--off` turns it off and reads it back, and fails when a switch is still on.
+- `siteground site:autoupdate --all [--account <plan>]` does the same for every site. `--off` lists the sites where it is on and asks once; `--yes` skips that and is required without a terminal. A site that cannot be read or changed is reported, and the exit code is 1.
+
+### Changed
+- `siteground create-site` turns SiteGround's autoupdate off for a new WordPress or WooCommerce install, so updates go through our own update process. `--autoupdate` keeps it on.
+- The `CLI.md` instructions for AI agents (version 7) describe this. Run `labelvier ai update` to get them.
+
 ## [1.10.0] - 2026-11-27
 
 ### Added

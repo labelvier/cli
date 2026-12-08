@@ -57,6 +57,12 @@ import {
 	loginApps,
 	adminLoginUrl,
 	openInBrowser,
+	autoupdateOn,
+	describeAutoupdate,
+	describeDisabled,
+	disableAutoupdate,
+	wordpressInstalls,
+	mapLimit,
 } from './actions.js';
 
 const HELP = `Usage: labelvier siteground <command> [options]
@@ -86,7 +92,8 @@ Create (asks for everything that is missing when run in a terminal)
   create-site [--domain <domain>] [--account <name|id>] [--app none|wordpress|woocommerce]
               [--php <8.3|managed>] [--wp-email <email>] [--[no-]memcached] [--[no-]ssl] [--[no-]https]
               [--ssh-key <file.pub>|--no-ssh-key]
-              [--ssh-alias <name>|--no-ssh-alias] [--db <label>|--no-db] [--yes] [--dry-run]
+              [--ssh-alias <name>|--no-ssh-alias] [--db <label>|--no-db] [--autoupdate] [--yes] [--dry-run]
+              WordPress/WooCommerce: SiteGround's autoupdate is turned off (--autoupdate keeps it on)
 
 Site Tools (existing site)
   site:info <domain>                         Domains, SSL, PHP, Memcached, SSH, storage, databases
@@ -120,6 +127,11 @@ Site Tools (existing site)
   site:backup <domain>                       List backups (system and manual)
   site:backup <domain> --create [--name "<label>"]
                                              Create an on-demand backup and wait until it is done
+  site:autoupdate <domain>                   Show SiteGround's WordPress autoupdate (core, minor releases, plugins)
+  site:autoupdate <domain> --off             Turn it off on every WordPress install of the site, then check it
+  site:autoupdate --all [--account <name|id>] [--off] [--yes] [--json]
+                                             The same for every site (of one plan); --off lists the sites and
+                                             asks once, --yes skips that (required without a terminal)
 `;
 
 const { positionals, values } = parseArgs({
@@ -150,6 +162,8 @@ const { positionals, values } = parseArgs({
 		remove: { type: 'string' },
 		create: { type: 'boolean' },
 		name: { type: 'string' },
+		all: { type: 'boolean' }, // site:autoupdate: every site
+		autoupdate: { type: 'boolean' }, // create-site: keep SiteGround's autoupdate on
 		yes: { type: 'boolean', short: 'y' },
 		'dry-run': { type: 'boolean' },
 		json: { type: 'boolean' },
@@ -283,6 +297,59 @@ function errorMessage(err) {
 	if (err?.status) return `HTTP ${err.status}`;
 	const text = err instanceof Error ? '' : String(err ?? '');
 	return text || 'Unknown error (no details were given)';
+}
+
+/** site:autoupdate --all: read every site (of --account), list them, with --off turn it off where it is on. */
+async function autoupdateAll(sg) {
+	let sites = await task('Getting websites…', () => sg.sites(), { done: (s) => `${s.length} websites` });
+	if (values.account) {
+		const account = await sg.findAccount(values.account);
+		sites = sites.filter((s) => s.account_id === account.id);
+	}
+	let read = 0;
+	const rows = await task('Reading SiteGround autoupdate…', (s) => mapLimit(sites, 6, async (site) => {
+		try {
+			return { site, apps: await wordpressInstalls(sg.siteTools(site.id)) };
+		} catch (err) {
+			return { site, error: errorMessage(err) };
+		} finally {
+			s.text = `Reading SiteGround autoupdate (${++read}/${sites.length})…`;
+		}
+	}), { done: (r) => `${r.length} sites read` });
+
+	const isOn = (r) => r.apps?.some((a) => autoupdateOn(a).length);
+	const on = rows.filter(isOn);
+	const failedReads = rows.filter((r) => r.error);
+	if (values.json && !values.off) {
+		return console.log(JSON.stringify(rows.map((r) => ({ domain: r.site.domain, error: r.error, installs: r.apps?.map((a) => ({ id: a.id, app_url: a.app_url, is_staging: a.is_staging, on: autoupdateOn(a) })) })), null, 2));
+	}
+	const width = Math.max(10, ...rows.map((r) => r.site.domain.length));
+	for (const r of rows) {
+		const state = r.error ? `could not read: ${r.error}` : !r.apps.length ? 'no WordPress' : r.apps.map((a) => (r.apps.length > 1 ? `${a.app_url} ${describeAutoupdate(a)}` : describeAutoupdate(a))).join('; ');
+		console.log(`  ${r.site.domain.padEnd(width)}  ${state}`);
+	}
+	console.log(`\nSiteGround autoupdate on: ${on.length} of ${rows.length} sites${failedReads.length ? `, ${failedReads.length} could not be read` : ''}.`);
+	if (failedReads.length) process.exitCode = 1;
+	if (!values.off) {
+		if (on.length) console.log('Turn it off with: labelvier siteground site:autoupdate --all --off');
+		return;
+	}
+	if (!on.length) return console.log('Nothing to turn off.');
+	if (!values.yes) {
+		if (!interactive) throw new Error(`Turning off SiteGround autoupdate on ${on.length} sites needs --yes when not run in a terminal`);
+		if (!(await confirm(`Turn off SiteGround autoupdate on these ${on.length} sites?`, { defaultValue: false }))) return console.log('Cancelled.');
+	}
+	let failed = 0;
+	for (const r of on) {
+		try {
+			await task(`Turning off SiteGround autoupdate on ${r.site.domain}…`, () => disableAutoupdate(sg.siteTools(r.site.id)), { done: (res) => `${r.site.domain}: ${describeDisabled(res)}` });
+		} catch (err) {
+			failed++;
+			console.error(`  ${r.site.domain}: ${errorMessage(err)}`);
+		}
+	}
+	console.log(failed ? `Done, ${failed} of ${on.length} sites failed: check them with "site:autoupdate <domain>".` : `Done: SiteGround autoupdate is off on ${on.length} sites.`);
+	if (failed) process.exitCode = 1;
 }
 
 const commands = {
@@ -501,6 +568,7 @@ Memcached   ${memcached ? 'yes' : 'no'}
 SSL         ${ssl ? `yes${https ? ', force HTTPS' : ''}` : 'no'}
 SSH key     ${sshKeyFile ? `${demo.enabled ? 'yes' : sshKeyFile}${sshAlias ? `, alias "${sshAlias}" in ~/.ssh/config` : ''}` : 'no'}
 Database    ${dbLabel || (app ? 'created by installer' : 'no')}
+Autoupdate  ${!app ? '-' : values.autoupdate ? 'SiteGround autoupdate stays on' : 'SiteGround autoupdate off (our own update process)'}
 `);
 		if (values['dry-run']) return console.log('Dry run: nothing created.');
 		if (!values.yes && interactive && !(await confirm('Create this site?', { defaultValue: true }))) return console.log('Cancelled.');
@@ -560,6 +628,18 @@ Database    ${dbLabel || (app ? 'created by installer' : 'no')}
 		if (dbLabel) {
 			credentials.database = await task('Creating database…', (s) => (fake ? fake.createDatabase(dbLabel, s) : createDatabase(st, { label: dbLabel }, s)), {
 				done: (db) => `Database ${db.name} + user ${db.user} created (all privileges)`,
+			});
+		}
+		if (app && !values.autoupdate) {
+			// SiteGround turns its autoupdate on for a new install; updates go through our own process.
+			await task('Turning off SiteGround autoupdate…', async () => {
+				if (fake) return fake.disableAutoupdate();
+				const results = await disableAutoupdate(st);
+				if (!results.length) throw new Error('no WordPress install found yet');
+				return describeDisabled(results);
+			}, { done: (m) => m }).catch((err) => {
+				console.error(`Could not turn off SiteGround autoupdate (${errorMessage(err)}). Do it later with: labelvier siteground site:autoupdate ${domain} --off`);
+				process.exitCode = 2;
 			});
 		}
 		if (!credentials.ssh) credentials.ssh = await task('Getting SSH details…', () => sshCommand(st), { done: 'SSH details fetched' });
@@ -738,6 +818,26 @@ Database    ${dbLabel || (app ? 'created by installer' : 'no')}
 		for (const j of jobs) console.log(`#${String(j.id).padEnd(8)} ${cronSchedule(j).padEnd(20)} ${j.cmd}`);
 	},
 
+	async 'site:autoupdate'(sg, [domain]) {
+		if (values.all) {
+			if (domain) throw new Error('Use either a domain or --all, not both');
+			return autoupdateAll(sg);
+		}
+		if (values.account !== undefined) throw new Error('--account only works together with --all');
+		const { st } = await siteToolsFor(sg, domain);
+		if (values.off) {
+			const results = await task('Turning off SiteGround autoupdate…', () => disableAutoupdate(st), { done: describeDisabled });
+			if (values.json) return console.log(JSON.stringify(results.map((r) => r.app), null, 2));
+			for (const { app } of results) console.log(`  ${app.app_url}${app.is_staging ? ' (staging)' : ''}  ${describeAutoupdate(app)}`);
+			return;
+		}
+		const apps = await task('Getting WordPress installs…', () => wordpressInstalls(st), { done: (a) => `${a.length} WordPress install(s)` });
+		if (values.json) return console.log(JSON.stringify(apps, null, 2));
+		if (!apps.length) return console.log('No WordPress install found.');
+		for (const app of apps) console.log(`  ${app.app_url}${app.is_staging ? ' (staging)' : ''}  ${describeAutoupdate(app)}`);
+		if (apps.some((a) => autoupdateOn(a).length)) console.log(`Turn it off with: labelvier siteground site:autoupdate ${domain} --off`);
+	},
+
 	async 'site:backup'(sg, [domain]) {
 		if (values.name !== undefined && !values.create) throw new Error('--name only works together with --create');
 		if (values.name !== undefined && !values.name.trim()) throw new Error('--name needs a label');
@@ -785,6 +885,7 @@ if (values.demo || process.env.SG_DEMO === '1') enableDemo();
 const [cmd, ...args] = positionals;
 // Commands with their own one-line help: `<command> --help` prints just that line.
 const COMMAND_HELP = {
+	'site:autoupdate': "Show SiteGround's WordPress autoupdate of a site (or --all sites), or with --off turn it off and check it",
 	'site:backup': 'List a site\'s backups, or with --create [--name "<label>"] make a manual backup and wait until it is done',
 };
 if (cmd && commands[cmd] && values.help && COMMAND_HELP[cmd]) {

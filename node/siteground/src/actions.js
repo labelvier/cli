@@ -455,6 +455,74 @@ export async function openInBrowser(url) {
 	}
 }
 
+// --- Autoupdate ---------------------------------------------------------------
+
+/**
+ * SiteGround's own WordPress autoupdate switches on an install (Site Tools "WordPress > Autoupdate"),
+ * as GET /wordpress returns them. Updates go through our own update process instead, so they all go off.
+ */
+export const AUTOUPDATE_SWITCHES = { scheduled_for_update: 'core', scheduled_minor: 'minor releases', scheduled_wp_plugins: 'plugins' };
+
+/** The switches that are on for one install. */
+export const autoupdateOn = (app) => Object.keys(AUTOUPDATE_SWITCHES).filter((f) => Number(app?.[f]) === 1);
+
+/** "core on, minor releases on, plugins off" for one install. */
+export function describeAutoupdate(app) {
+	const on = autoupdateOn(app);
+	if (!on.length) return 'off';
+	return Object.entries(AUTOUPDATE_SWITCHES).map(([f, label]) => `${label} ${on.includes(f) ? 'on' : 'off'}`).join(', ');
+}
+
+/** WordPress installs on a site (GET /wordpress), with their autoupdate switches. */
+export async function wordpressInstalls(st) {
+	return (await st.wordpressApps()) || [];
+}
+
+/**
+ * Turn off SiteGround's autoupdate on every WordPress install of a site, then read the switches back.
+ * Returns [{ app, turnedOff: [field, …] }] with `app` as it is afterwards; throws when a switch is still on.
+ */
+export async function disableAutoupdate(st) {
+	const results = [];
+	for (const app of await wordpressInstalls(st)) {
+		const on = autoupdateOn(app);
+		if (on.length) await st.updateApp(app.id, Object.fromEntries(on.map((f) => [f, 0])));
+		results.push({ app, turnedOff: on });
+	}
+	if (!results.some((r) => r.turnedOff.length)) return results;
+	const after = await wordpressInstalls(st);
+	const stillOn = [];
+	for (const r of results) {
+		r.app = after.find((a) => a.id === r.app.id) ?? r.app;
+		const on = autoupdateOn(r.app);
+		if (on.length) stillOn.push(`${r.app.app_url}: ${on.map((f) => AUTOUPDATE_SWITCHES[f]).join(', ')}`);
+	}
+	if (stillOn.length) throw new Error(`SiteGround autoupdate is still on after the change (${stillOn.join('; ')})`);
+	return results;
+}
+
+/** One line for disableAutoupdate's result. */
+export function describeDisabled(results) {
+	if (!results.length) return 'No WordPress install found';
+	const changed = results.filter((r) => r.turnedOff.length);
+	if (!changed.length) return 'SiteGround autoupdate was already off';
+	return `SiteGround autoupdate turned off (${changed.map((r) => `${r.app.app_url}: ${r.turnedOff.map((f) => AUTOUPDATE_SWITCHES[f]).join(', ')}`).join('; ')})`;
+}
+
+/** Run fn over items, at most `limit` at a time; results in input order. */
+export async function mapLimit(items, limit, fn) {
+	const results = new Array(items.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const i = next++;
+			results[i] = await fn(items[i], i);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return results;
+}
+
 // --- Cron ---------------------------------------------------------------------
 
 const CRON_FIELDS = ['min', 'hour', 'day', 'mon', 'dow'];
