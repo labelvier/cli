@@ -129,7 +129,7 @@ Site Tools (existing site)
                                              Create an on-demand backup and wait until it is done
   site:autoupdate <domain>                   Show SiteGround's WordPress autoupdate (core, minor releases, plugins)
   site:autoupdate <domain> --off             Turn it off on every WordPress install of the site, then check it
-  site:autoupdate --all [--account <name|id>] [--off] [--yes] [--json]
+  site:autoupdate --all [--account <name|id>] [--json | --off [--yes]]
                                              The same for every site (of one plan); --off lists the sites and
                                              asks once, --yes skips that (required without a terminal)
 `;
@@ -320,7 +320,8 @@ async function autoupdateAll(sg) {
 	const isOn = (r) => r.apps?.some((a) => autoupdateOn(a).length);
 	const on = rows.filter(isOn);
 	const failedReads = rows.filter((r) => r.error);
-	if (values.json && !values.off) {
+	if (failedReads.length) process.exitCode = 1;
+	if (values.json) {
 		return console.log(JSON.stringify(rows.map((r) => ({ domain: r.site.domain, error: r.error, installs: r.apps?.map((a) => ({ id: a.id, app_url: a.app_url, is_staging: a.is_staging, on: autoupdateOn(a) })) })), null, 2));
 	}
 	const width = Math.max(10, ...rows.map((r) => r.site.domain.length));
@@ -329,7 +330,6 @@ async function autoupdateAll(sg) {
 		console.log(`  ${r.site.domain.padEnd(width)}  ${state}`);
 	}
 	console.log(`\nSiteGround autoupdate on: ${on.length} of ${rows.length} sites${failedReads.length ? `, ${failedReads.length} could not be read` : ''}.`);
-	if (failedReads.length) process.exitCode = 1;
 	if (!values.off) {
 		if (on.length) console.log('Turn it off with: labelvier siteground site:autoupdate --all --off');
 		return;
@@ -821,6 +821,7 @@ Autoupdate  ${!app ? '-' : values.autoupdate ? 'SiteGround autoupdate stays on' 
 	async 'site:autoupdate'(sg, [domain]) {
 		if (values.all) {
 			if (domain) throw new Error('Use either a domain or --all, not both');
+			if (values.off && values.json) throw new Error('--json does not work with --all --off; check the result afterwards with: labelvier siteground site:autoupdate --all --json');
 			return autoupdateAll(sg);
 		}
 		if (values.account !== undefined) throw new Error('--account only works together with --all');

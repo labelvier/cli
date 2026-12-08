@@ -614,7 +614,12 @@ test('site:autoupdate: --account without --all, and a domain together with --all
 	const both = await run(['site:autoupdate', 'analytics.labelvier.dev', '--all'], { env: loggedIn() });
 	assert.equal(both.code, 1);
 	assert.match(both.stderr, /Error: Use either a domain or --all, not both/);
+	const json = await run(['site:autoupdate', '--all', '--off', '--yes', '--json'], { env: loggedIn() });
+	assert.equal(json.code, 1);
+	assert.match(json.stderr, /Error: --json does not work with --all --off/);
+	assert.equal(json.stdout, '');
 	assert.ok(!requests().some((q) => q.url.includes('/wordpress')));
+	assert.ok(!requests().some((q) => q.method === 'PUT'));
 });
 
 test('site:autoupdate --all: lists every site, a site that cannot be read is reported (exit 1), nothing changes', async () => {
@@ -633,6 +638,16 @@ test('site:autoupdate --all --account: only that plan; --json', async () => {
 	assert.deepEqual(JSON.parse(r.stdout), [
 		{ domain: 'analytics.labelvier.dev', installs: [{ id: 3, app_url: 'https://analytics.labelvier.dev/', is_staging: 0, on: ['scheduled_for_update', 'scheduled_minor'] }] },
 	]);
+});
+
+test('site:autoupdate --all --json: a site that cannot be read is in the JSON with its error, and the exit code is 1', async () => {
+	const r = await run(['site:autoupdate', '--all', '--json'], { env: loggedIn() });
+	assert.equal(r.code, 1);
+	const rows = JSON.parse(r.stdout);
+	assert.deepEqual(rows.map((x) => x.domain), ['analytics.labelvier.dev', 'yoni.care']);
+	assert.equal(rows[0].error, undefined);
+	assert.match(rows[1].error, /.+/);
+	assert.equal(rows[1].installs, undefined);
 });
 
 test('site:autoupdate --all --off without a terminal needs --yes, and changes nothing without it', async () => {
