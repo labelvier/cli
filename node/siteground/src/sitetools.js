@@ -275,6 +275,15 @@ export class SiteToolsClient {
 		return data.autologin_url;
 	}
 
+	/**
+	 * Change fields of an installed app, e.g. SiteGround's own autoupdate switches
+	 * ({ scheduled_for_update: 0, scheduled_wp_plugins: 0 }). PUT /app/{id} like Site Tools'
+	 * "WordPress > Autoupdate"; the accepted fields are in GET /endpoint (endpoints.app.input_fields).
+	 */
+	updateApp(appId, fields) {
+		return this.put(`/app/${appId}`, { id: appId, ...fields });
+	}
+
 	// --- File manager ------------------------------------------------------
 
 	/** Raw call outside the JSON envelope: /file answers with the file itself. */

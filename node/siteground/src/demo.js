@@ -115,6 +115,10 @@ export function enableDemo() {
  * the real ones in actions.js; they wait a bit and report what a fresh site would show.
  */
 export const fakeActions = {
+	async disableAutoupdate() {
+		await pause(1200);
+		return 'SiteGround autoupdate turned off';
+	},
 	async enableMemcached() {
 		await pause(1800);
 		return 'Memcached enabled (127.0.0.1:11211)';

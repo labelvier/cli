@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `siteground site:autoupdate <domain>` shows SiteGround's own WordPress autoupdate of every WordPress install on a site: core, plugins and minor releases (on/off) and the delay before major and minor releases, each with the flag that changes it. It names the switches that are on and the command that turns exactly those off.
+- `siteground site:autoupdate <domain> --core|--plugins|--minor on|off --major-delay|--minor-delay 0|24|48|72` changes one part at a time, on or off, like Site Tools "WordPress > Autoupdate". `--install <url|id>` limits it to one install (e.g. staging), `--off` turns every switch off. Every change is read back and shown as before → after; the command fails when a setting did not change.
+- `siteground site:autoupdate --all [--account <plan>]` shows a table of every site. With a change it lists the sites that need it and asks once; `--yes` skips that and is required without a terminal. A site that cannot be read or changed is reported, and the exit code is 1.
+
+### Changed
+- `siteground create-site` turns SiteGround's autoupdate off for a new WordPress or WooCommerce install, so updates go through our own update process. `--autoupdate` keeps it on.
+- The `CLI.md` instructions for AI agents (version 7) describe this. Run `labelvier ai update` to get them.
+
 ## [1.10.0] - 2026-11-27
 
 ### Added

@@ -1,4 +1,4 @@
-<!-- labelvier-ai-version: 6 -->
+<!-- labelvier-ai-version: 7 -->
 # Label Vier CLI
 
 `labelvier` (shorthand `l4`) is the team's command tool. It is installed on every developer machine. Use it before you script something yourself or click through a hosting panel: releases, deploys, SiteGround sites and backups, GitOps for Laravel, cron, SSH aliases and storage are covered.
@@ -44,6 +44,7 @@ Read that help before you guess flags. Missing arguments are asked for interacti
 - New site: `create-site --domain <domain> --account <plan> --app wordpress --memcached --ssl --https --yes`. Use `--dry-run` first.
 - Existing site: `site:ssl`, `site:memcached`, `site:php`, `site:db`, `site:ssh`, `site:login <domain> --print`.
 - Parked domains: `site:alias <domain>` lists them, `--add <alias> [--ssl]` parks one. `site:ssl <domain> --alias <alias>` secures one parked domain; `site:ssl <domain> --aliases` also secures every parked domain without a certificate.
+- Autoupdate: `site:autoupdate <domain>` shows SiteGround's own WordPress autoupdate per install: core, plugins and minor releases (on/off) and the delay before major and minor releases. It should be off everywhere: updates go through our own update process, which tests plugins that depend on each other together. Change one part with `--core`, `--plugins` or `--minor on|off`, `--major-delay` or `--minor-delay 0|24|48|72` (hours), only one install with `--install <url|id>`; `--off` turns every switch off. Every change is read back. `--all [--account <plan>]` lists every site and takes the same changes with `--yes`. `create-site` turns it off for a new WordPress install.
 - Backups: `site:backup <domain>` lists them, `--create [--name <label>]` makes a manual backup and waits until it is done. When it reports that the backup may still be running, do not run `--create` again: check with `site:backup <domain>` first, every extra run uses a manual backup slot.
 - Database password: `site:db-password <domain> [--user <name>] --yes` gives a database user a new generated password, saved in the site credentials. The site loses its database connection until `.env` or `wp-config.php` has the new password, so update that right after.
 - SSH key: `site:ssh-key <domain> [--ssh-key <file.pub>] [--ssh-alias <name>]` authorizes the key and adds a Host alias through `labelvier ssh alias`. After that, `ssh <alias>` works.
@@ -79,4 +80,4 @@ No SSH alias yet? Run `labelvier siteground site:ssh-key <domain>` first.
 
 ## Safety
 
-Many commands change remote servers, git branches or paid hosting. Never run them just to test or explore. Ask the user first for: `deploy`, `release finish`, `create-site`, `site:*` writes (including `site:backup --create`, `site:db-password` and `site:alias --add`), `site:cron --add/--remove`, `gitops setup`, `cron deploy`, `migrate`, `storage cleanup`, `storage convert-to-webp` and `uptime-kuma add/pause/resume/delete/update`. Reading commands (`--help`, `accounts`, `sites`, `site:info`, `site:cron`, `site:backup` and `site:alias` without flags, `gitops status`, `deploy log`, `ssh list`, `uptime-kuma list/session:status`) are safe.
+Many commands change remote servers, git branches or paid hosting. Never run them just to test or explore. Ask the user first for: `deploy`, `release finish`, `create-site`, `site:*` writes (including `site:backup --create`, `site:db-password`, `site:alias --add` and every `site:autoupdate` change: `--off`, `--core`, `--plugins`, `--minor`, `--major-delay`, `--minor-delay`), `site:cron --add/--remove`, `gitops setup`, `cron deploy`, `migrate`, `storage cleanup`, `storage convert-to-webp` and `uptime-kuma add/pause/resume/delete/update`. Reading commands (`--help`, `accounts`, `sites`, `site:info`, `site:cron`, `site:backup`, `site:alias` and `site:autoupdate` without flags, `gitops status`, `deploy log`, `ssh list`, `uptime-kuma list/session:status`) are safe.

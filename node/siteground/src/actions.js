@@ -455,6 +455,152 @@ export async function openInBrowser(url) {
 	}
 }
 
+// --- Autoupdate ---------------------------------------------------------------
+
+/**
+ * SiteGround's own WordPress autoupdate of one install: everything Site Tools "WordPress > Autoupdate" can set,
+ * plus `scheduled_minor`, which only the API has. GET /wordpress returns every field, PUT /app/{id} changes any
+ * of them, on and off (verified live 2026-12-10). `key` is the CLI flag. Delays are seconds in the API, hours here.
+ * Updates go through our own update process instead, so `--off` turns every switch off.
+ */
+export const AUTOUPDATE_SETTINGS = [
+	{ key: 'core', field: 'scheduled_for_update', name: 'core', label: 'WordPress core', type: 'switch', note: 'SiteGround installs new WordPress releases' },
+	{ key: 'plugins', field: 'scheduled_wp_plugins', name: 'plugins', label: 'Plugins', type: 'switch', note: 'updated only together with a core update' },
+	{ key: 'minor', field: 'scheduled_minor', name: 'minor releases', label: 'Minor releases', type: 'switch', note: 'API only (not in Site Tools), set with core' },
+	{ key: 'major-delay', field: 'major_update_delay', name: 'major release delay', label: 'Major release delay', type: 'delay', note: 'wait before a major release (5.x → 6.0)' },
+	{ key: 'minor-delay', field: 'minor_update_delay', name: 'minor release delay', label: 'Minor release delay', type: 'delay', note: 'wait before a minor release (6.0 → 6.0.1)' },
+];
+const AUTOUPDATE_SWITCHES = AUTOUPDATE_SETTINGS.filter((s) => s.type === 'switch');
+
+/** The delays Site Tools offers, in hours (the API takes 0-259200 seconds). */
+export const AUTOUPDATE_DELAYS = [0, 24, 48, 72];
+
+/** Every switch off: what `--off` and create-site ask for. Delays stay as they are. */
+export const AUTOUPDATE_OFF = Object.fromEntries(AUTOUPDATE_SWITCHES.map((s) => [s.field, 0]));
+
+/** "on"/"off" for a switch, "immediately"/"24 hours" for a delay (API value in). */
+export function formatAutoupdate(setting, value) {
+	if (setting.type === 'switch') return Number(value) === 1 ? 'on' : 'off';
+	if (value === undefined || value === null || value === '') return '-';
+	const hours = Number(value) / 3600;
+	return hours === 0 ? 'immediately' : `${hours} hours`;
+}
+
+/** The settings of one install keyed on the CLI flag: switches as booleans, delays in hours. */
+export function autoupdateSettings(app) {
+	return Object.fromEntries(AUTOUPDATE_SETTINGS.map((s) => {
+		const v = app?.[s.field];
+		if (s.type === 'switch') return [s.key, Number(v) === 1];
+		return [s.key, v === undefined || v === null || v === '' ? null : Number(v) / 3600];
+	}));
+}
+
+/** The keys of the switches that are on for one install. */
+export const autoupdateOn = (app) => AUTOUPDATE_SWITCHES.filter((s) => Number(app?.[s.field]) === 1).map((s) => s.key);
+
+/**
+ * The changes the flags ask for, as API fields: { scheduled_for_update: 0, major_update_delay: 86400, … }.
+ * Switches take on|off, delays the hours Site Tools offers; `off` turns every switch off. {} when nothing is asked.
+ * Throws on a value that is not allowed, and on --off together with a switch flag.
+ */
+export function parseAutoupdateChanges(flags) {
+	const changes = {};
+	if (flags.off) {
+		const both = AUTOUPDATE_SWITCHES.filter((s) => flags[s.key] !== undefined).map((s) => `--${s.key}`);
+		if (both.length) throw new Error(`--off already turns every switch off; leave out ${both.join(', ')}`);
+		Object.assign(changes, AUTOUPDATE_OFF);
+	}
+	for (const s of AUTOUPDATE_SETTINGS) {
+		const raw = flags[s.key];
+		if (raw === undefined) continue;
+		const value = String(raw).trim().toLowerCase();
+		if (s.type === 'switch') {
+			if (value !== 'on' && value !== 'off') throw new Error(`--${s.key} takes on or off, not "${raw}"`);
+			changes[s.field] = value === 'on' ? 1 : 0;
+		} else {
+			const hours = value === 'immediately' ? 0 : Number(value);
+			if (value === '' || !AUTOUPDATE_DELAYS.includes(hours)) throw new Error(`--${s.key} takes ${AUTOUPDATE_DELAYS.join(', ')} (hours, like Site Tools), not "${raw}"`);
+			changes[s.field] = hours * 3600;
+		}
+	}
+	return changes;
+}
+
+/** "core off, major release delay 48 hours" for a set of changes (API fields in). */
+export function describeAutoupdateChanges(changes) {
+	return AUTOUPDATE_SETTINGS.filter((s) => s.field in changes).map((s) => `${s.name} ${formatAutoupdate(s, changes[s.field])}`).join(', ');
+}
+
+/** WordPress installs on a site (GET /wordpress), with their autoupdate settings. */
+export async function wordpressInstalls(st) {
+	return (await st.wordpressApps()) || [];
+}
+
+const installKey = (url) => String(url).trim().toLowerCase().replace(/^[a-z][a-z\d+.-]*:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
+
+/** Only the install `install` names (its id or URL, with or without scheme); every install without it. */
+export function pickInstalls(apps, install) {
+	if (install === undefined) return apps;
+	const wanted = installKey(install);
+	const found = apps.filter((a) => String(a.id) === String(install).trim() || installKey(a.app_url) === wanted);
+	if (found.length) return found;
+	const list = apps.map((a) => `${a.app_url} (${a.id})`).join(', ') || 'none';
+	throw new Error(`No WordPress install "${install}" on this site. Installs: ${list}`);
+}
+
+/**
+ * Change SiteGround's autoupdate settings (API fields, see parseAutoupdateChanges) on every WordPress install of a
+ * site, or only on `install`. One PUT /app/{id} per install with only the fields that differ, then reads them back.
+ * Returns [{ before, app, changed: { field: value } }] with `app` as it is afterwards; throws when a field did not change.
+ */
+export async function setAutoupdate(st, changes, { install } = {}) {
+	const results = [];
+	for (const app of pickInstalls(await wordpressInstalls(st), install)) {
+		const changed = Object.fromEntries(Object.entries(changes).filter(([f, v]) => Number(app[f]) !== v));
+		if (Object.keys(changed).length) await st.updateApp(app.id, changed);
+		results.push({ before: app, app, changed });
+	}
+	if (!results.some((r) => Object.keys(r.changed).length)) return results;
+	const after = await wordpressInstalls(st);
+	const wrong = [];
+	for (const r of results) {
+		r.app = after.find((a) => a.id === r.app.id) ?? r.app;
+		const off = AUTOUPDATE_SETTINGS.filter((s) => s.field in r.changed && Number(r.app[s.field]) !== r.changed[s.field]);
+		if (off.length) wrong.push(`${r.app.app_url}: ${off.map((s) => `${s.name} still ${formatAutoupdate(s, r.app[s.field])}`).join(', ')}`);
+	}
+	if (wrong.length) throw new Error(`SiteGround autoupdate did not change as asked (${wrong.join('; ')})`);
+	return results;
+}
+
+/** Turn every autoupdate switch off on every WordPress install of a site (create-site, `--off`). */
+export const disableAutoupdate = (st, options) => setAutoupdate(st, AUTOUPDATE_OFF, options);
+
+/** One line for setAutoupdate's result: what changed from what to what, per install. */
+export function describeAutoupdateResult(results) {
+	if (!results.length) return 'No WordPress install found';
+	const changed = results.filter((r) => Object.keys(r.changed).length);
+	if (!changed.length) return 'SiteGround autoupdate was already set like that, nothing changed';
+	const parts = changed.map((r) => {
+		const fields = AUTOUPDATE_SETTINGS.filter((s) => s.field in r.changed);
+		return `${r.app.app_url}: ${fields.map((s) => `${s.name} ${formatAutoupdate(s, r.before[s.field])} → ${formatAutoupdate(s, r.app[s.field])}`).join(', ')}`;
+	});
+	return `SiteGround autoupdate changed (${parts.join('; ')})`;
+}
+
+/** Run fn over items, at most `limit` at a time; results in input order. */
+export async function mapLimit(items, limit, fn) {
+	const results = new Array(items.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const i = next++;
+			results[i] = await fn(items[i], i);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return results;
+}
+
 // --- Cron ---------------------------------------------------------------------
 
 const CRON_FIELDS = ['min', 'hour', 'day', 'mon', 'dow'];

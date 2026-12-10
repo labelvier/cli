@@ -43,6 +43,18 @@ import {
 	loginApps,
 	adminLoginUrl,
 	preferAdminDomain,
+	AUTOUPDATE_SETTINGS,
+	AUTOUPDATE_OFF,
+	formatAutoupdate,
+	autoupdateSettings,
+	autoupdateOn,
+	parseAutoupdateChanges,
+	describeAutoupdateChanges,
+	pickInstalls,
+	setAutoupdate,
+	disableAutoupdate,
+	describeAutoupdateResult,
+	mapLimit,
 } from '../src/actions.js';
 
 const CREDENTIALS_DIR = path.join(STATE_DIR, '.credentials');
@@ -614,4 +626,115 @@ test('adminLoginUrl(): a failing read or an unknown script only warns, the link 
 	const broken = fakeSt({ wpAutoLoginUrl: 'http://x.nl/wp_auto_login_abc.php', readFile: () => { throw new Error('404 GET /file'); } });
 	assert.equal(await adminLoginUrl(broken, APP, { adminDomain: 'example.org', onWarn: (m) => warnings.push(m) }), 'http://x.nl/wp_auto_login_abc.php');
 	assert.equal(warnings[1], '404 GET /file');
+});
+
+// --- Autoupdate -------------------------------------------------------------------
+
+test('AUTOUPDATE_SETTINGS: every Site Tools setting plus scheduled_minor, keyed on the CLI flag; --off turns the switches off', () => {
+	assert.deepEqual(AUTOUPDATE_SETTINGS.map((s) => [s.key, s.field, s.type]), [
+		['core', 'scheduled_for_update', 'switch'],
+		['plugins', 'scheduled_wp_plugins', 'switch'],
+		['minor', 'scheduled_minor', 'switch'],
+		['major-delay', 'major_update_delay', 'delay'],
+		['minor-delay', 'minor_update_delay', 'delay'],
+	]);
+	assert.deepEqual(AUTOUPDATE_OFF, { scheduled_for_update: 0, scheduled_wp_plugins: 0, scheduled_minor: 0 });
+});
+
+test('formatAutoupdate() / autoupdateSettings() / autoupdateOn(): switches on|off, delays in hours', () => {
+	const [core, , , majorDelay] = AUTOUPDATE_SETTINGS;
+	assert.equal(formatAutoupdate(core, '1'), 'on');
+	assert.equal(formatAutoupdate(core, 0), 'off');
+	assert.equal(formatAutoupdate(majorDelay, 0), 'immediately');
+	assert.equal(formatAutoupdate(majorDelay, 172800), '48 hours');
+	assert.equal(formatAutoupdate(majorDelay, undefined), '-');
+	const app = { scheduled_for_update: 1, scheduled_minor: '1', scheduled_wp_plugins: 0, major_update_delay: 86400, minor_update_delay: 0 };
+	assert.deepEqual(autoupdateSettings(app), { core: true, plugins: false, minor: true, 'major-delay': 24, 'minor-delay': 0 });
+	assert.deepEqual(autoupdateSettings({}), { core: false, plugins: false, minor: false, 'major-delay': null, 'minor-delay': null });
+	assert.deepEqual(autoupdateOn(app), ['core', 'minor']);
+	assert.deepEqual(autoupdateOn(undefined), []);
+});
+
+test('parseAutoupdateChanges(): flags to API fields; --off is every switch; wrong values and --off with a switch throw', () => {
+	assert.deepEqual(parseAutoupdateChanges({}), {});
+	assert.deepEqual(parseAutoupdateChanges({ core: 'off', plugins: 'On', 'major-delay': '48', 'minor-delay': 'immediately' }), {
+		scheduled_for_update: 0, scheduled_wp_plugins: 1, major_update_delay: 172800, minor_update_delay: 0,
+	});
+	assert.deepEqual(parseAutoupdateChanges({ off: true, 'minor-delay': '24' }), { ...AUTOUPDATE_OFF, minor_update_delay: 86400 });
+	assert.throws(() => parseAutoupdateChanges({ core: 'yes' }), /--core takes on or off, not "yes"/);
+	assert.throws(() => parseAutoupdateChanges({ 'major-delay': '36' }), /--major-delay takes 0, 24, 48, 72 \(hours, like Site Tools\), not "36"/);
+	assert.throws(() => parseAutoupdateChanges({ 'minor-delay': '' }), /--minor-delay takes/);
+	assert.throws(() => parseAutoupdateChanges({ off: true, plugins: 'off' }), /--off already turns every switch off; leave out --plugins/);
+	assert.equal(describeAutoupdateChanges(parseAutoupdateChanges({ off: true, 'major-delay': '72' })), 'core off, plugins off, minor releases off, major release delay 72 hours');
+});
+
+test('pickInstalls(): every install without a choice, otherwise by id or by URL (scheme, www and slash optional)', () => {
+	const apps = [{ id: 1, app_url: 'https://www.x.nl/' }, { id: 2, app_url: 'https://staging.x.nl/' }];
+	assert.equal(pickInstalls(apps, undefined), apps);
+	assert.deepEqual(pickInstalls(apps, '2'), [apps[1]]);
+	assert.deepEqual(pickInstalls(apps, 'x.nl'), [apps[0]]);
+	assert.deepEqual(pickInstalls(apps, 'HTTP://staging.x.nl'), [apps[1]]);
+	assert.throws(() => pickInstalls(apps, 'shop.x.nl'), /No WordPress install "shop\.x\.nl" on this site\. Installs: https:\/\/www\.x\.nl\/ \(1\), https:\/\/staging\.x\.nl\/ \(2\)/);
+	assert.throws(() => pickInstalls([], '1'), /Installs: none/);
+});
+
+test('setAutoupdate(): one PUT per install with only the fields that differ, then reads them back', async () => {
+	const before = [
+		{ id: 1, app_url: 'https://x.nl/', scheduled_for_update: 1, scheduled_minor: 1, scheduled_wp_plugins: 1, major_update_delay: 86400 },
+		{ id: 2, app_url: 'https://staging.x.nl/', is_staging: 1, scheduled_for_update: 0, scheduled_minor: 1, scheduled_wp_plugins: 0, major_update_delay: 0 },
+	];
+	const changes = { scheduled_for_update: 0, scheduled_wp_plugins: 0, major_update_delay: 0 };
+	const after = before.map((a) => ({ ...a, ...changes }));
+	let reads = 0;
+	const st = fakeSt({ wordpressApps: () => (reads++ ? after : before), updateApp: {} });
+	const results = await setAutoupdate(st, changes);
+	assert.deepEqual(st.calls.filter((c) => c[0] === 'updateApp'), [['updateApp', 1, changes]], 'install 2 already matched');
+	assert.equal(reads, 2);
+	assert.deepEqual(results.map((r) => [r.app.id, r.changed]), [[1, changes], [2, {}]]);
+	assert.equal(results[0].app, after[0], 'the app as it is afterwards');
+	assert.equal(results[0].before, before[0]);
+	assert.equal(describeAutoupdateResult(results), 'SiteGround autoupdate changed (https://x.nl/: core on → off, plugins on → off, major release delay 24 hours → immediately)');
+});
+
+test('setAutoupdate(): turns switches on as well; { install } limits it to one install', async () => {
+	const apps = [
+		{ id: 1, app_url: 'https://x.nl/', scheduled_for_update: 0, scheduled_minor: 0, scheduled_wp_plugins: 0 },
+		{ id: 2, app_url: 'https://staging.x.nl/', scheduled_for_update: 0, scheduled_minor: 0, scheduled_wp_plugins: 0 },
+	];
+	const st = fakeSt({ wordpressApps: (() => { let n = 0; return () => (n++ ? [apps[0], { ...apps[1], scheduled_wp_plugins: 1 }] : apps); })(), updateApp: {} });
+	const results = await setAutoupdate(st, { scheduled_wp_plugins: 1 }, { install: 'staging.x.nl' });
+	assert.deepEqual(st.calls.filter((c) => c[0] === 'updateApp'), [['updateApp', 2, { scheduled_wp_plugins: 1 }]]);
+	assert.deepEqual(results.map((r) => r.app.id), [2]);
+	assert.equal(describeAutoupdateResult(results), 'SiteGround autoupdate changed (https://staging.x.nl/: plugins off → on)');
+});
+
+test('disableAutoupdate(): nothing on means no PUT and no second read; no install means an empty list', async () => {
+	const st = fakeSt({ wordpressApps: [{ id: 1, scheduled_for_update: 0, scheduled_minor: 0, scheduled_wp_plugins: 0 }], updateApp: {} });
+	const results = await disableAutoupdate(st);
+	assert.equal(st.updateApp.mock.callCount(), 0);
+	assert.equal(st.wordpressApps.mock.callCount(), 1);
+	assert.equal(describeAutoupdateResult(results), 'SiteGround autoupdate was already set like that, nothing changed');
+	assert.equal(describeAutoupdateResult(await disableAutoupdate(fakeSt({ wordpressApps: null }))), 'No WordPress install found');
+});
+
+test('setAutoupdate(): a field that did not change is an error naming the install and what it still is', async () => {
+	const app = { id: 1, app_url: 'https://x.nl/', scheduled_for_update: 1, scheduled_minor: 0, scheduled_wp_plugins: 1, minor_update_delay: 0 };
+	const st = fakeSt({ wordpressApps: () => [{ ...app }], updateApp: {} });
+	await assert.rejects(disableAutoupdate(st), /SiteGround autoupdate did not change as asked \(https:\/\/x\.nl\/: core still on, plugins still on\)/);
+	await assert.rejects(setAutoupdate(st, { minor_update_delay: 259200 }), /\(https:\/\/x\.nl\/: minor release delay still immediately\)/);
+});
+
+
+test('mapLimit(): keeps the input order and never runs more than `limit` at once', async () => {
+	let running = 0;
+	let peak = 0;
+	const out = await mapLimit([30, 10, 20, 5, 15], 2, async (ms, i) => {
+		peak = Math.max(peak, ++running);
+		await new Promise((r) => setTimeout(r, ms));
+		running--;
+		return `${i}:${ms}`;
+	});
+	assert.deepEqual(out, ['0:30', '1:10', '2:20', '3:5', '4:15']);
+	assert.equal(peak, 2);
+	assert.deepEqual(await mapLimit([], 3, async () => 1), []);
 });

@@ -445,6 +445,7 @@ test('create-site --dry-run: walks every read step with the given options and cr
 		'SSL         no',
 		'SSH key     no',
 		'Database    created by installer',
+		'Autoupdate  SiteGround autoupdate off (our own update process)',
 		'',
 		'Dry run: nothing created.',
 		'',
@@ -554,4 +555,206 @@ test('site:db-password: refuses without --yes when there is no terminal; with --
 	assert.equal(saved.password, put.body.password);
 	assert.ok(saved.rotated_at && !saved.pending_since);
 	assert.match(r.stdout, new RegExp(`user uabc123  password ${saved.password.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+});
+
+
+// --- site:autoupdate ---------------------------------------------------------------------------
+
+const AUTOUPDATE_SHOWN = [
+	'  https://analytics.labelvier.dev/',
+	'    WordPress core       on           --core on|off             SiteGround installs new WordPress releases',
+	'    Plugins              off          --plugins on|off          updated only together with a core update',
+	'    Minor releases       on           --minor on|off            API only (not in Site Tools), set with core',
+	'    Major release delay  24 hours     --major-delay 0|24|48|72  wait before a major release (5.x → 6.0)',
+	'    Minor release delay  immediately  --minor-delay 0|24|48|72  wait before a minor release (6.0 → 6.0.1)',
+];
+const puts = () => requests().filter((q) => q.method === 'PUT');
+
+test('site:autoupdate --help prints one description line and runs nothing', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--help'], { env: loggedIn() });
+	assert.equal(r.code, 0);
+	assert.equal(r.stdout.trimEnd().split('\n').length, 1);
+	assert.match(r.stdout, /--core\/--plugins\/--minor on\|off/);
+	assert.match(r.stdout, /--off/);
+	assert.deepEqual(requests(), []);
+});
+
+test('site:autoupdate: shows every setting with its value, flag and meaning, and how to turn off exactly what is on', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.equal(r.stdout, [
+		...AUTOUPDATE_SHOWN,
+		'',
+		'SiteGround autoupdate on: core, minor releases. Turn that off with:',
+		'  labelvier siteground site:autoupdate analytics.labelvier.dev --core off --minor off',
+		'',
+	].join('\n'));
+	assert.ok(requests().every((q) => q.method === 'GET'));
+});
+
+test('site:autoupdate: with every switch off it says so and gives no command', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_OFF: '1' } });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stdout, /^ {4}WordPress core {7}off /m);
+	assert.match(r.stdout, /\nSiteGround autoupdate is off\.\n$/);
+	assert.doesNotMatch(r.stdout, /Turn that off/);
+});
+
+test('site:autoupdate --core off --plugins on --major-delay 48: one PUT with only what differs, read back, before → after', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--core', 'off', '--plugins', 'on', '--minor', 'on', '--major-delay', '48'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /✔ SiteGround autoupdate changed \(https:\/\/analytics\.labelvier\.dev\/: core on → off, plugins off → on, major release delay 24 hours → 48 hours\)/);
+	assert.deepEqual(puts().map((q) => q.body), [{ id: 3, scheduled_for_update: 0, scheduled_wp_plugins: 1, major_update_delay: 172800 }], 'minor was on already: not sent');
+	assert.deepEqual(requested().filter((x) => x.includes('/wordpress') || x.includes('/app')), ['GET /wordpress', 'PUT /app/3', 'GET /wordpress']);
+	assert.match(r.stdout, /^ {4}WordPress core {7}off /m);
+	assert.match(r.stdout, /^ {4}Plugins {14}on /m);
+	assert.match(r.stdout, /^ {4}Major release delay {2}48 hours /m);
+});
+
+test('site:autoupdate --core on --minor on --minor-delay 72: turns switches back on', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--core', 'on', '--minor', 'ON', '--minor-delay', '72'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_OFF: '1' } });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /core off → on, minor releases off → on, minor release delay immediately → 72 hours/);
+	assert.deepEqual(puts().map((q) => q.body), [{ id: 3, scheduled_for_update: 1, scheduled_minor: 1, minor_update_delay: 259200 }]);
+});
+
+test('site:autoupdate --off: every switch that is on goes off, delays stay', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--off'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /✔ SiteGround autoupdate changed \(https:\/\/analytics\.labelvier\.dev\/: core on → off, minor releases on → off\)/);
+	assert.deepEqual(puts().map((q) => q.body), [{ id: 3, scheduled_for_update: 0, scheduled_minor: 0 }]);
+	assert.match(r.stdout, /^ {4}Major release delay {2}24 hours /m);
+});
+
+test('site:autoupdate --off when it is already off: no PUT', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--off'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_OFF: '1' } });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /✔ SiteGround autoupdate was already set like that, nothing changed/);
+	assert.deepEqual(puts(), []);
+});
+
+test('site:autoupdate: a setting that did not change is an error naming the install and what it still is (exit 1)', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--off', '--major-delay', '0'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_STUCK: '1' } });
+	assert.equal(r.code, 1);
+	assert.match(r.stderr, /Error: SiteGround autoupdate did not change as asked \(https:\/\/analytics\.labelvier\.dev\/: core still on, minor releases still on, major release delay still 24 hours\)/);
+});
+
+test('site:autoupdate: a wrong value or flag combination is refused before any request', async () => {
+	for (const [args, error] of [
+		[['--core', 'maybe'], /Error: --core takes on or off, not "maybe"/],
+		[['--plugins', ''], /Error: --plugins takes on or off, not ""/],
+		[['--major-delay', '12'], /Error: --major-delay takes 0, 24, 48, 72 \(hours, like Site Tools\), not "12"/],
+		[['--minor-delay', 'soon'], /Error: --minor-delay takes 0, 24, 48, 72/],
+		[['--off', '--core', 'on', '--minor', 'off'], /Error: --off already turns every switch off; leave out --core, --minor/],
+		[['--install', ' '], /Error: --install needs the URL or id of a WordPress install/],
+		[['--account', 'Hamerkop'], /Error: --account only works together with --all/],
+	]) {
+		const r = await run(['site:autoupdate', 'analytics.labelvier.dev', ...args], { env: loggedIn() });
+		assert.equal(r.code, 1, args.join(' '));
+		assert.match(r.stderr, error);
+	}
+	assert.deepEqual(requests(), []);
+});
+
+test('site:autoupdate --install: picks one install by URL (scheme and slash optional) or id; an unknown one lists the installs', async () => {
+	const byUrl = await run(['site:autoupdate', 'analytics.labelvier.dev', '--install', 'analytics.labelvier.dev', '--plugins', 'on'], { env: loggedIn() });
+	assert.equal(byUrl.code, 0, byUrl.stderr);
+	assert.deepEqual(puts().map((q) => q.body), [{ id: 3, scheduled_wp_plugins: 1 }]);
+
+	const show = await run(['site:autoupdate', 'analytics.labelvier.dev', '--install', '3'], { env: loggedIn() });
+	assert.equal(show.code, 0, show.stderr);
+	assert.match(show.stdout, /site:autoupdate analytics\.labelvier\.dev --install 3 --core off --minor off/);
+
+	const unknown = await run(['site:autoupdate', 'analytics.labelvier.dev', '--install', 'staging.analytics.labelvier.dev', '--off'], { env: loggedIn() });
+	assert.equal(unknown.code, 1);
+	assert.match(unknown.stderr, /Error: No WordPress install "staging\.analytics\.labelvier\.dev" on this site\. Installs: https:\/\/analytics\.labelvier\.dev\/ \(3\)/);
+	assert.equal(puts().length, 1, 'only the first run changed something');
+});
+
+test('site:autoupdate --json: every setting keyed on its flag, switches as booleans, delays in hours', async () => {
+	const r = await run(['site:autoupdate', 'analytics.labelvier.dev', '--json'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.deepEqual(JSON.parse(r.stdout), [
+		{ id: 3, app_url: 'https://analytics.labelvier.dev/', is_staging: 0, autoupdate: { core: true, plugins: false, minor: true, 'major-delay': 24, 'minor-delay': 0 } },
+	]);
+});
+
+test('site:autoupdate --all: a domain, --install and --json with a change are refused before any request', async () => {
+	for (const [args, error] of [
+		[['analytics.labelvier.dev', '--all'], /Error: Use either a domain or --all, not both/],
+		[['--all', '--install', '3'], /Error: --install only works with a domain, not with --all/],
+		[['--all', '--off', '--yes', '--json'], /Error: --json does not work with --all and a change/],
+		[['--all', '--core', 'nope'], /Error: --core takes on or off/],
+	]) {
+		const r = await run(['site:autoupdate', ...args], { env: loggedIn() });
+		assert.equal(r.code, 1, args.join(' '));
+		assert.match(r.stderr, error);
+		assert.equal(r.stdout, '');
+	}
+	assert.deepEqual(requests(), []);
+});
+
+test('site:autoupdate --all: a table with every setting per site, a site that cannot be read is reported (exit 1), nothing changes', async () => {
+	const r = await run(['site:autoupdate', '--all'], { env: loggedIn() });
+	assert.equal(r.code, 1);
+	assert.match(r.stdout, /^ {27}core {2}plugins {2}minor {2}major delay {2}minor delay$/m);
+	assert.match(r.stdout, /^ {2}analytics\.labelvier\.dev {2}on {4}off {6}on {5}24 h {9}0 h$/m);
+	assert.match(r.stdout, /^ {2}yoni\.care {16}could not read: /m);
+	assert.match(r.stdout, /SiteGround autoupdate on: 1 of 2 sites, 1 could not be read\./);
+	assert.match(r.stdout, /Turn it off with: labelvier siteground site:autoupdate --all --off \(every switch\), or per switch: --core off, --plugins off, --minor off/);
+	assert.deepEqual(puts(), []);
+});
+
+test('site:autoupdate --all --account: only that plan; --json', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--json'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.deepEqual(JSON.parse(r.stdout), [
+		{ domain: 'analytics.labelvier.dev', installs: [{ id: 3, app_url: 'https://analytics.labelvier.dev/', is_staging: 0, autoupdate: { core: true, plugins: false, minor: true, 'major-delay': 24, 'minor-delay': 0 } }] },
+	]);
+});
+
+test('site:autoupdate --all --json: a site that cannot be read is in the JSON with its error, and the exit code is 1', async () => {
+	const r = await run(['site:autoupdate', '--all', '--json'], { env: loggedIn() });
+	assert.equal(r.code, 1);
+	const rows = JSON.parse(r.stdout);
+	assert.deepEqual(rows.map((x) => x.domain), ['analytics.labelvier.dev', 'yoni.care']);
+	assert.equal(rows[0].error, undefined);
+	assert.match(rows[1].error, /.+/);
+	assert.equal(rows[1].installs, undefined);
+});
+
+test('site:autoupdate --all with a change: without a terminal it needs --yes and changes nothing', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--core', 'off'], { env: loggedIn() });
+	assert.equal(r.code, 1);
+	assert.match(r.stdout, /To change \(core off\) on 1 sites: analytics\.labelvier\.dev/);
+	assert.match(r.stderr, /Error: Changing SiteGround autoupdate on 1 sites needs --yes when not run in a terminal/);
+	assert.deepEqual(puts(), []);
+});
+
+test('site:autoupdate --all with a change that is already in place everywhere: nothing to change, no PUT', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--core', 'on', '--major-delay', '24'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stdout, /Nothing to change: core on, major release delay 24 hours everywhere already\./);
+	assert.deepEqual(puts(), []);
+});
+
+test('site:autoupdate --all --off --yes: changes the sites that need it', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--off', '--yes'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.match(r.stderr, /✔ analytics\.labelvier\.dev: SiteGround autoupdate changed \(https:\/\/analytics\.labelvier\.dev\/: core on → off, minor releases on → off\)/);
+	assert.match(r.stdout, /Done: changed on 1 sites \(core off, plugins off, minor releases off\)\./);
+	assert.deepEqual(puts().map((q) => q.body), [{ id: 3, scheduled_for_update: 0, scheduled_minor: 0 }]);
+});
+
+test('site:autoupdate --all --plugins on --yes: turning a switch on works across sites too', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--plugins', 'on', '--yes'], { env: loggedIn() });
+	assert.equal(r.code, 0, r.stderr);
+	assert.deepEqual(puts().map((q) => q.body), [{ id: 3, scheduled_wp_plugins: 1 }]);
+});
+
+test('site:autoupdate --all --off --yes: a failing site is reported, the exit code is 1', async () => {
+	const r = await run(['site:autoupdate', '--all', '--account', 'Hamerkop', '--off', '--yes'], { env: { ...loggedIn(), SG_TEST_AUTOUPDATE_STUCK: '1' } });
+	assert.equal(r.code, 1);
+	assert.match(r.stderr, /analytics\.labelvier\.dev: SiteGround autoupdate did not change as asked/);
+	assert.match(r.stdout, /Done, 1 of 1 sites failed/);
 });
