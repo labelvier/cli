@@ -57,11 +57,18 @@ import {
 	loginApps,
 	adminLoginUrl,
 	openInBrowser,
+	AUTOUPDATE_SETTINGS,
+	AUTOUPDATE_DELAYS,
+	formatAutoupdate,
+	autoupdateSettings,
 	autoupdateOn,
-	describeAutoupdate,
-	describeDisabled,
+	parseAutoupdateChanges,
+	describeAutoupdateChanges,
+	describeAutoupdateResult,
+	setAutoupdate,
 	disableAutoupdate,
 	wordpressInstalls,
+	pickInstalls,
 	mapLimit,
 } from './actions.js';
 
@@ -127,11 +134,17 @@ Site Tools (existing site)
   site:backup <domain>                       List backups (system and manual)
   site:backup <domain> --create [--name "<label>"]
                                              Create an on-demand backup and wait until it is done
-  site:autoupdate <domain>                   Show SiteGround's WordPress autoupdate (core, minor releases, plugins)
-  site:autoupdate <domain> --off             Turn it off on every WordPress install of the site, then check it
-  site:autoupdate --all [--account <name|id>] [--json | --off [--yes]]
-                                             The same for every site (of one plan); --off lists the sites and
-                                             asks once, --yes skips that (required without a terminal)
+  site:autoupdate <domain> [--install <url|id>]
+                                             Show SiteGround's WordPress autoupdate per install: core, plugins,
+                                             minor releases (on/off) and the delay before major/minor releases
+  site:autoupdate <domain> [--core on|off] [--plugins on|off] [--minor on|off]
+                  [--major-delay 0|24|48|72] [--minor-delay 0|24|48|72] [--install <url|id>]
+                                             Change those settings (delays in hours, like Site Tools) on every
+                                             WordPress install of the site or only --install, then check them
+  site:autoupdate <domain> --off             Turn every switch off (core, plugins, minor releases)
+  site:autoupdate --all [--account <name|id>] [--json | <changes> [--yes]]
+                                             The same for every site (of one plan); a change lists the sites
+                                             and asks once, --yes skips that (required without a terminal)
 `;
 
 const { positionals, values } = parseArgs({
@@ -163,6 +176,12 @@ const { positionals, values } = parseArgs({
 		create: { type: 'boolean' },
 		name: { type: 'string' },
 		all: { type: 'boolean' }, // site:autoupdate: every site
+		core: { type: 'string' }, // site:autoupdate: on|off
+		plugins: { type: 'string' }, // site:autoupdate: on|off
+		minor: { type: 'string' }, // site:autoupdate: on|off
+		'major-delay': { type: 'string' }, // site:autoupdate: hours
+		'minor-delay': { type: 'string' }, // site:autoupdate: hours
+		install: { type: 'string' }, // site:autoupdate: one WordPress install (url or id)
 		autoupdate: { type: 'boolean' }, // create-site: keep SiteGround's autoupdate on
 		yes: { type: 'boolean', short: 'y' },
 		'dry-run': { type: 'boolean' },
@@ -299,8 +318,29 @@ function errorMessage(err) {
 	return text || 'Unknown error (no details were given)';
 }
 
-/** site:autoupdate --all: read every site (of --account), list them, with --off turn it off where it is on. */
-async function autoupdateAll(sg) {
+/** One WordPress install for --json: its autoupdate settings keyed on the flag (switches true/false, delays in hours). */
+const autoupdateJson = (app) => ({ id: app.id, app_url: app.app_url, is_staging: app.is_staging, autoupdate: autoupdateSettings(app) });
+
+/** Every autoupdate setting of one install: label, value, the flag that changes it and what it means. */
+function printAutoupdate(app) {
+	console.log(`  ${app.app_url}${Number(app.is_staging) === 1 ? ' (staging)' : ''}`);
+	const flag = (s) => `--${s.key} ${s.type === 'switch' ? 'on|off' : AUTOUPDATE_DELAYS.join('|')}`;
+	const w = (f) => Math.max(...AUTOUPDATE_SETTINGS.map(f).map((t) => t.length));
+	const [labelW, valueW, flagW] = [w((s) => s.label), w((s) => formatAutoupdate(s, app[s.field])), w(flag)];
+	for (const s of AUTOUPDATE_SETTINGS) {
+		console.log(`    ${s.label.padEnd(labelW)}  ${formatAutoupdate(s, app[s.field]).padEnd(valueW)}  ${flag(s).padEnd(flagW)}  ${s.note}`);
+	}
+}
+
+/** The switches that are on, and the command that turns exactly those off; "off" when none is. */
+function autoupdateHint(apps, command) {
+	const on = AUTOUPDATE_SETTINGS.filter((s) => apps.some((a) => autoupdateOn(a).includes(s.key)));
+	if (!on.length) return 'SiteGround autoupdate is off.';
+	return `SiteGround autoupdate on: ${on.map((s) => s.name).join(', ')}. Turn that off with:\n  ${command} ${on.map((s) => `--${s.key} off`).join(' ')}`;
+}
+
+/** site:autoupdate --all: read every site (of --account), list them, with changes make them where they are needed. */
+async function autoupdateAll(sg, changes) {
 	let sites = await task('Getting websites…', () => sg.sites(), { done: (s) => `${s.length} websites` });
 	if (values.account) {
 		const account = await sg.findAccount(values.account);
@@ -317,38 +357,48 @@ async function autoupdateAll(sg) {
 		}
 	}), { done: (r) => `${r.length} sites read` });
 
-	const isOn = (r) => r.apps?.some((a) => autoupdateOn(a).length);
-	const on = rows.filter(isOn);
+	const on = rows.filter((r) => r.apps?.some((a) => autoupdateOn(a).length));
 	const failedReads = rows.filter((r) => r.error);
 	if (failedReads.length) process.exitCode = 1;
 	if (values.json) {
-		return console.log(JSON.stringify(rows.map((r) => ({ domain: r.site.domain, error: r.error, installs: r.apps?.map((a) => ({ id: a.id, app_url: a.app_url, is_staging: a.is_staging, on: autoupdateOn(a) })) })), null, 2));
+		return console.log(JSON.stringify(rows.map((r) => ({ domain: r.site.domain, error: r.error, installs: r.apps?.map(autoupdateJson) })), null, 2));
 	}
-	const width = Math.max(10, ...rows.map((r) => r.site.domain.length));
+
+	// One row per install: the domain, or the install's URL when a site has more than one (staging).
+	const cell = (s, app) => (s.type === 'switch' ? formatAutoupdate(s, app[s.field]) : app[s.field] == null ? '-' : `${Number(app[s.field]) / 3600} h`);
+	const table = [['', ...AUTOUPDATE_SETTINGS.map((s) => s.key.replace('-', ' '))]];
 	for (const r of rows) {
-		const state = r.error ? `could not read: ${r.error}` : !r.apps.length ? 'no WordPress' : r.apps.map((a) => (r.apps.length > 1 ? `${a.app_url} ${describeAutoupdate(a)}` : describeAutoupdate(a))).join('; ');
-		console.log(`  ${r.site.domain.padEnd(width)}  ${state}`);
+		if (r.error) table.push([r.site.domain, `could not read: ${r.error}`]);
+		else if (!r.apps.length) table.push([r.site.domain, 'no WordPress']);
+		else for (const a of r.apps) table.push([r.apps.length > 1 ? a.app_url.replace(/^https?:\/\//, '') : r.site.domain, ...AUTOUPDATE_SETTINGS.map((s) => cell(s, a))]);
 	}
+	// "could not read" and "no WordPress" rows span the setting columns, so they only count for the first one.
+	const widths = table[0].map((_, i) => Math.max(...table.filter((row) => i === 0 || row.length > 2).map((row) => (row[i] ?? '').length)));
+	for (const row of table) console.log(`  ${row.map((c, i) => (i === row.length - 1 ? c : c.padEnd(widths[i]))).join('  ')}`.trimEnd());
 	console.log(`\nSiteGround autoupdate on: ${on.length} of ${rows.length} sites${failedReads.length ? `, ${failedReads.length} could not be read` : ''}.`);
-	if (!values.off) {
-		if (on.length) console.log('Turn it off with: labelvier siteground site:autoupdate --all --off');
+
+	if (!Object.keys(changes).length) {
+		if (on.length) console.log('Turn it off with: labelvier siteground site:autoupdate --all --off (every switch), or per switch: --core off, --plugins off, --minor off');
 		return;
 	}
-	if (!on.length) return console.log('Nothing to turn off.');
+	const wanted = describeAutoupdateChanges(changes);
+	const todo = rows.filter((r) => r.apps?.some((a) => Object.entries(changes).some(([f, v]) => Number(a[f]) !== v)));
+	if (!todo.length) return console.log(`Nothing to change: ${wanted} everywhere already.`);
+	console.log(`To change (${wanted}) on ${todo.length} sites: ${todo.map((r) => r.site.domain).join(', ')}`);
 	if (!values.yes) {
-		if (!interactive) throw new Error(`Turning off SiteGround autoupdate on ${on.length} sites needs --yes when not run in a terminal`);
-		if (!(await confirm(`Turn off SiteGround autoupdate on these ${on.length} sites?`, { defaultValue: false }))) return console.log('Cancelled.');
+		if (!interactive) throw new Error(`Changing SiteGround autoupdate on ${todo.length} sites needs --yes when not run in a terminal`);
+		if (!(await confirm(`Change SiteGround autoupdate (${wanted}) on these ${todo.length} sites?`, { defaultValue: false }))) return console.log('Cancelled.');
 	}
 	let failed = 0;
-	for (const r of on) {
+	for (const r of todo) {
 		try {
-			await task(`Turning off SiteGround autoupdate on ${r.site.domain}…`, () => disableAutoupdate(sg.siteTools(r.site.id)), { done: (res) => `${r.site.domain}: ${describeDisabled(res)}` });
+			await task(`Changing SiteGround autoupdate on ${r.site.domain}…`, () => setAutoupdate(sg.siteTools(r.site.id), changes), { done: (res) => `${r.site.domain}: ${describeAutoupdateResult(res)}` });
 		} catch (err) {
 			failed++;
 			console.error(`  ${r.site.domain}: ${errorMessage(err)}`);
 		}
 	}
-	console.log(failed ? `Done, ${failed} of ${on.length} sites failed: check them with "site:autoupdate <domain>".` : `Done: SiteGround autoupdate is off on ${on.length} sites.`);
+	console.log(failed ? `Done, ${failed} of ${todo.length} sites failed: check them with "site:autoupdate <domain>".` : `Done: changed on ${todo.length} sites (${wanted}).`);
 	if (failed) process.exitCode = 1;
 }
 
@@ -636,7 +686,7 @@ Autoupdate  ${!app ? '-' : values.autoupdate ? 'SiteGround autoupdate stays on' 
 				if (fake) return fake.disableAutoupdate();
 				const results = await disableAutoupdate(st);
 				if (!results.length) throw new Error('no WordPress install found yet');
-				return describeDisabled(results);
+				return describeAutoupdateResult(results);
 			}, { done: (m) => m }).catch((err) => {
 				console.error(`Could not turn off SiteGround autoupdate (${errorMessage(err)}). Do it later with: labelvier siteground site:autoupdate ${domain} --off`);
 				process.exitCode = 2;
@@ -819,24 +869,30 @@ Autoupdate  ${!app ? '-' : values.autoupdate ? 'SiteGround autoupdate stays on' 
 	},
 
 	async 'site:autoupdate'(sg, [domain]) {
+		// Every flag is checked before the first request, so a typo changes nothing.
+		const changes = parseAutoupdateChanges(values);
+		const change = Object.keys(changes).length > 0;
 		if (values.all) {
 			if (domain) throw new Error('Use either a domain or --all, not both');
-			if (values.off && values.json) throw new Error('--json does not work with --all --off; check the result afterwards with: labelvier siteground site:autoupdate --all --json');
-			return autoupdateAll(sg);
+			if (values.install !== undefined) throw new Error('--install only works with a domain, not with --all');
+			if (change && values.json) throw new Error('--json does not work with --all and a change; check the result afterwards with: labelvier siteground site:autoupdate --all --json');
+			return autoupdateAll(sg, changes);
 		}
 		if (values.account !== undefined) throw new Error('--account only works together with --all');
+		if (values.install !== undefined && !values.install.trim()) throw new Error('--install needs the URL or id of a WordPress install');
 		const { st } = await siteToolsFor(sg, domain);
-		if (values.off) {
-			const results = await task('Turning off SiteGround autoupdate…', () => disableAutoupdate(st), { done: describeDisabled });
-			if (values.json) return console.log(JSON.stringify(results.map((r) => r.app), null, 2));
-			for (const { app } of results) console.log(`  ${app.app_url}${app.is_staging ? ' (staging)' : ''}  ${describeAutoupdate(app)}`);
+		const install = values.install !== undefined ? ` --install ${values.install}` : '';
+		if (change) {
+			const results = await task(`Changing SiteGround autoupdate (${describeAutoupdateChanges(changes)})…`, () => setAutoupdate(st, changes, { install: values.install }), { done: describeAutoupdateResult });
+			if (values.json) return console.log(JSON.stringify(results.map((r) => autoupdateJson(r.app)), null, 2));
+			for (const { app } of results) printAutoupdate(app);
 			return;
 		}
-		const apps = await task('Getting WordPress installs…', () => wordpressInstalls(st), { done: (a) => `${a.length} WordPress install(s)` });
-		if (values.json) return console.log(JSON.stringify(apps, null, 2));
+		const apps = await task('Getting WordPress installs…', async () => pickInstalls(await wordpressInstalls(st), values.install), { done: (a) => `${a.length} WordPress install(s)` });
+		if (values.json) return console.log(JSON.stringify(apps.map(autoupdateJson), null, 2));
 		if (!apps.length) return console.log('No WordPress install found.');
-		for (const app of apps) console.log(`  ${app.app_url}${app.is_staging ? ' (staging)' : ''}  ${describeAutoupdate(app)}`);
-		if (apps.some((a) => autoupdateOn(a).length)) console.log(`Turn it off with: labelvier siteground site:autoupdate ${domain} --off`);
+		for (const app of apps) printAutoupdate(app);
+		console.log(`\n${autoupdateHint(apps, `labelvier siteground site:autoupdate ${domain}${install}`)}`);
 	},
 
 	async 'site:backup'(sg, [domain]) {
@@ -886,7 +942,7 @@ if (values.demo || process.env.SG_DEMO === '1') enableDemo();
 const [cmd, ...args] = positionals;
 // Commands with their own one-line help: `<command> --help` prints just that line.
 const COMMAND_HELP = {
-	'site:autoupdate': "Show SiteGround's WordPress autoupdate of a site (or --all sites), or with --off turn it off and check it",
+	'site:autoupdate': "Show SiteGround's WordPress autoupdate of a site (or --all sites), or change it per part: --core/--plugins/--minor on|off, --major-delay/--minor-delay <hours>, --off for every switch",
 	'site:backup': 'List a site\'s backups, or with --create [--name "<label>"] make a manual backup and wait until it is done',
 };
 if (cmd && commands[cmd] && values.help && COMMAND_HELP[cmd]) {
