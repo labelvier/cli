@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `labelvier tools compile` runs the Rust starter kit engine (`l4` 2.0.0-beta.1), bundled for macOS and Linux in `bin/` (`l4-darwin-arm64`, `l4-darwin-x64`, `l4-linux-x64`, `l4-linux-arm64`; the Linux binaries are static and also run in WSL2). It works from the project root and the theme folder, reads the project `.env` and passes the arguments on (`build --prod`). `L4_BIN` runs your own build. Without a binary for this machine it falls back to the theme's old engine (1.x); a failed build does not.
+- `siteground mail:login <domain|email>` opens the webmail of a mailbox in the browser without its password, like "Log in to Webmail" in Site Tools. With a domain it asks which mailbox when the site has several; `--email <address>` picks one (also for a mailbox on a parked domain) and `--print` prints the link instead of opening it.
+
+### Changed
+- The `CLI.md` instructions for AI agents (version 7) describe this. Run `labelvier ai update` to get them.
 
 ## [1.10.0] - 2026-11-27
 

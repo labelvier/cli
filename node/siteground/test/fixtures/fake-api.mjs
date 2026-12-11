@@ -33,6 +33,7 @@ const uapi = {
 	'GET /account/TFE3L1oza01JUT09/stats/disk': { total: 30720, limit: 40960 },
 	'GET /domain/checkexisting/TFFEeVkzOEZJQT09/new.labelvier.dev': { registered: 1, client_is_owner_of_domain: true },
 	'GET /auth/sites/SmczellITUpKZz09/token': { site_token: jwt({ api_url: API_URL, cts: now, vsec: 3600 }) },
+	'POST /auth/webapp-autologin': { web_app_token: 'wmtoken+1' },
 	'POST /auth/refresh-client-token': { client_token: jwt({ exp: now + 3600, tokenType: 'access' }) },
 };
 // analytics.labelvier.dev: main domain with a certificate plus one parked domain without; parking adds to the list.
@@ -55,6 +56,7 @@ const siteTools = {
 	'PUT /domain-all/3': {},
 	'GET /wordpress': [{ id: 3, app: 'wordpress', app_url: 'https://analytics.labelvier.dev/', path: '/', domain_name: 'analytics.labelvier.dev', docroot: 'public_html' }],
 	'PUT /wordpress/3?auto_login=1': { autologin_url: 'http://analytics.labelvier.dev/wp_auto_login_abc.php' },
+	'GET /email': [{ id: 8, name: 'info', domain_name: 'analytics.labelvier.dev' }, { id: 7, name: 'Admin', domain_name: 'park.labelvier.dev' }],
 	'GET /db-mysql_user': [{ id: 4, label: 'wp', name: 'uabc123' }],
 	'PUT /db-mysql_user/4': {},
 	'GET /php-version': [{ id: 82, version: 'PHP 8.2.29', mod_php: true }, { id: 83, version: 'PHP 8.3.35', default: true, recommended: true, mod_php: true }],
