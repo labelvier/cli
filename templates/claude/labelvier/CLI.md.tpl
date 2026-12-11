@@ -1,4 +1,4 @@
-<!-- labelvier-ai-version: 6 -->
+<!-- labelvier-ai-version: 7 -->
 # Label Vier CLI
 
 `labelvier` (shorthand `l4`) is the team's command tool. It is installed on every developer machine. Use it before you script something yourself or click through a hosting panel: releases, deploys, SiteGround sites and backups, GitOps for Laravel, cron, SSH aliases and storage are covered.
@@ -43,6 +43,7 @@ Read that help before you guess flags. Missing arguments are asked for interacti
 - Overview: `accounts`, `sites [--account <name>]`, `site:info <domain>`.
 - New site: `create-site --domain <domain> --account <plan> --app wordpress --memcached --ssl --https --yes`. Use `--dry-run` first.
 - Existing site: `site:ssl`, `site:memcached`, `site:php`, `site:db`, `site:ssh`, `site:login <domain> --print`.
+- Webmail: `mail:login <email> [--print]` opens the webmail of a mailbox without its password. Pass the site domain to pick a mailbox; add `--email <address>` for a mailbox on a parked domain.
 - Parked domains: `site:alias <domain>` lists them, `--add <alias> [--ssl]` parks one. `site:ssl <domain> --alias <alias>` secures one parked domain; `site:ssl <domain> --aliases` also secures every parked domain without a certificate.
 - Backups: `site:backup <domain>` lists them, `--create [--name <label>]` makes a manual backup and waits until it is done. When it reports that the backup may still be running, do not run `--create` again: check with `site:backup <domain>` first, every extra run uses a manual backup slot.
 - Database password: `site:db-password <domain> [--user <name>] --yes` gives a database user a new generated password, saved in the site credentials. The site loses its database connection until `.env` or `wp-config.php` has the new password, so update that right after.
@@ -50,7 +51,7 @@ Read that help before you guess flags. Missing arguments are asked for interacti
 - Cron: `site:cron <domain>` lists jobs, `--add "<command>" --at "<min hour day mon dow>"` adds one, `--remove <id>` deletes one. This is the only way to set cron on SiteGround: SSH has no `crontab`.
 - Usage: `account:stats <plan>`, `site:stats <domain>` and `account:autoscale <plan>` find the site behind a CPU spike.
 
-Credentials and sessions live in `~/.config/labelvier/siteground`. Never print, commit or paste them. Treat `site:login` links as secrets.
+Credentials and sessions live in `~/.config/labelvier/siteground`. Never print, commit or paste them. Treat `site:login` and `mail:login` links as secrets.
 
 ### Real WordPress cron on SiteGround
 
