@@ -12,6 +12,8 @@ setup() {
   # SiteGround: no cron jobs yet, adding one succeeds.
   stub siteground-stub 'case "$*" in *--json*) echo "[]" ;; esac'
   export CRON_SITEGROUND=siteground-stub
+  # Pin the random start offset so the schedule is deterministic: 1-59/5.
+  export CRON_OFFSET=1
 }
 teardown() { teardown_sandbox; }
 
@@ -85,7 +87,7 @@ NO='_confirm() { echo "$1 -> n"; return 1; }'
   run_cli cron deploy myhost
   [ "$status" -eq 0 ]
   assert_output_contains "Success!"
-  assert_output_contains "*/5 * * * * /bin/bash /home/customer/run_cron_jobs.sh"
+  assert_output_contains "1-59/5 * * * * /bin/bash /home/customer/run_cron_jobs.sh"
 }
 
 @test "cron deploy without a terminal skips the SiteGround question and prints the line" {
@@ -101,7 +103,7 @@ NO='_confirm() { echo "$1 -> n"; return 1; }'
   [ "$status" -eq 0 ]
   assert_output_contains "Add this cron job to example.com through SiteGround now? -> y"
   assert_stub_called '^siteground-stub site:cron example\.com --json$'
-  assert_stub_called '^siteground-stub site:cron example\.com --add /bin/bash /home/customer/run_cron_jobs\.sh --at \*/5 \* \* \* \*$'
+  assert_stub_called '^siteground-stub site:cron example\.com --add /bin/bash /home/customer/run_cron_jobs\.sh --at 1-59/5 \* \* \* \*$'
   refute_output_contains "Add the following cronjob to the server:"
 }
 
@@ -126,7 +128,7 @@ NO='_confirm() { echo "$1 -> n"; return 1; }'
   [ "$status" -eq 0 ]
   assert_output_contains "Could not read the cron jobs of example.com."
   refute_stub_called '--add'
-  assert_output_contains "*/5 * * * * /bin/bash /home/customer/run_cron_jobs.sh"
+  assert_output_contains "1-59/5 * * * * /bin/bash /home/customer/run_cron_jobs.sh"
 }
 
 @test "cron deploy falls back to the line when adding fails" {
@@ -150,5 +152,74 @@ NO='_confirm() { echo "$1 -> n"; return 1; }'
   run_cli cron install
   [ "$status" -eq 1 ]
   assert_output_contains "Unknown command: install"
+  [ -z "$(stub_calls)" ]
+}
+
+@test "cron deploy defaults to every 5 minutes without a terminal" {
+  run_cli cron deploy myhost
+  [ "$status" -eq 0 ]
+  assert_output_contains "No terminal to ask on, defaulting to every 5 minutes."
+  assert_output_contains "1-59/5 * * * * /bin/bash /home/customer/run_cron_jobs.sh"
+}
+
+@test "cron deploy takes the interval from CRON_EVERY when --every is omitted" {
+  export CRON_EVERY=15
+  run_cron_with "$YES" deploy myhost
+  [ "$status" -eq 0 ]
+  assert_stub_called -- '--at 1-59/15 \* \* \* \*'
+}
+
+@test "cron deploy --every 15 adds the cron every 15 minutes from the offset" {
+  run_cron_with "$YES" deploy myhost --every 15
+  [ "$status" -eq 0 ]
+  assert_stub_called '^siteground-stub site:cron example\.com --add /bin/bash /home/customer/run_cron_jobs\.sh --at 1-59/15 \* \* \* \*$'
+}
+
+@test "cron deploy accepts the --every=15 form" {
+  run_cron_with "$YES" deploy myhost --every=15
+  [ "$status" -eq 0 ]
+  assert_stub_called -- '--at 1-59/15 \* \* \* \*'
+}
+
+@test "cron deploy picks a random start offset within the interval" {
+  unset CRON_OFFSET
+  run_cron_with "$YES" deploy myhost --every 15
+  [ "$status" -eq 0 ]
+  assert_stub_called '^siteground-stub site:cron example\.com --add .* --at ([1-9]|1[0-5])-59/15 \* \* \* \*$'
+}
+
+@test "cron deploy honours CRON_OFFSET" {
+  export CRON_OFFSET=3
+  run_cron_with "$YES" deploy myhost
+  [ "$status" -eq 0 ]
+  assert_stub_called -- '--at 3-59/5 \* \* \* \*'
+}
+
+@test "cron deploy rejects an out-of-range offset" {
+  export CRON_OFFSET=9
+  run_cli cron deploy myhost
+  [ "$status" -eq 1 ]
+  assert_output_contains "Offset 9 is outside 1-5."
+  [ -z "$(stub_calls)" ]
+}
+
+@test "cron deploy rejects an interval other than 5 or 15" {
+  run_cli cron deploy myhost --every 7
+  [ "$status" -eq 1 ]
+  assert_output_contains "Invalid interval '7', choose 5 or 15."
+  [ -z "$(stub_calls)" ]
+}
+
+@test "cron deploy --every without a value fails" {
+  run_cli cron deploy myhost --every
+  [ "$status" -eq 1 ]
+  assert_output_contains "--every needs a value: 5 or 15."
+  [ -z "$(stub_calls)" ]
+}
+
+@test "cron deploy rejects unknown arguments" {
+  run_cli cron deploy myhost --foo
+  [ "$status" -eq 1 ]
+  assert_output_contains "Unknown argument: --foo"
   [ -z "$(stub_calls)" ]
 }

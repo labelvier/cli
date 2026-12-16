@@ -1,4 +1,4 @@
-<!-- labelvier-ai-version: 7 -->
+<!-- labelvier-ai-version: 8 -->
 # Label Vier CLI
 
 `labelvier` (shorthand `l4`) is the team's command tool. It is installed on every developer machine. Use it before you script something yourself or click through a hosting panel: releases, deploys, SiteGround sites and backups, GitOps for Laravel, cron, SSH aliases and storage are covered.
@@ -23,7 +23,7 @@ Read that help before you guess flags. Missing arguments are asked for interacti
 | `gitops setup\|deployer\|tests\|status` | GitOps for a Laravel project on SiteGround: merges into `develop` and pushes to `staging` deploy to staging through GitHub Actions and Deployer (see below) |
 | `siteground …` | SiteGround hosting through its API (see below) |
 | `uptime-kuma list\|add\|pause\|resume\|delete\|update` | Monitors on status.labelvier.nl (see below) |
-| `cron deploy <ssh-host>` | Upload `run_cron_jobs.sh` to a SiteGround server, set `DISABLE_WP_CRON` and offer to add the cron job |
+| `cron deploy <ssh-host> [--every 5\|15]` | Upload `run_cron_jobs.sh` to a SiteGround server, set `DISABLE_WP_CRON` and offer to add the cron job (interval asked when `--every` is omitted; the schedule starts at a random minute offset so sites do not all fire at :00) |
 | `ssh alias\|list\|search\|remove` | Manage Host aliases in `~/.ssh/config` |
 | `storage summary <host>` | Disk usage on a server; `convert-to-webp <host>` for uploads; `cleanup` for leftover dumps |
 | `migrate start\|staging\|load\|sync-status` | Move a site from a VPS or localhost to SiteGround |
@@ -55,8 +55,8 @@ Credentials and sessions live in `~/.config/labelvier/siteground`. Never print, 
 
 ### Real WordPress cron on SiteGround
 
-1. `labelvier cron deploy <ssh-alias>` uploads the runner and disables WP-Cron. In a terminal it then asks to add the cron job through SiteGround (and skips it when the site already has it).
-2. Without a terminal there is no question: add the job with `labelvier siteground site:cron <domain> --add "/bin/bash /home/customer/run_cron_jobs.sh" --at "*/5 * * * *"`.
+1. `labelvier cron deploy <ssh-alias> [--every 5|15]` uploads the runner and disables WP-Cron. In a terminal it asks the interval (5 or 15 minutes, default 5) and then offers to add the cron job through SiteGround (and skips it when the site already has it). The schedule starts at a random minute offset within the interval, e.g. `1-59/15 * * * *` fires at :01, :16, :31, :46, so not every site fires at :00.
+2. Without a terminal there is no question: every 5 minutes from offset 1, add the job with `labelvier siteground site:cron <domain> --add "/bin/bash /home/customer/run_cron_jobs.sh" --at "1-59/5 * * * *"`.
 
 No SSH alias yet? Run `labelvier siteground site:ssh-key <domain>` first.
 
