@@ -123,9 +123,18 @@ NO='_confirm() { echo "$1 -> n"; return 1; }'
   refute_stub_called '--remove'
 }
 
-@test "cron deploy --every 15 replaces a runner job that runs every 5 minutes" {
+@test "cron deploy --every 15 skips a runner job that runs every 5 minutes by default" {
   stub siteground-stub 'case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"/bin/bash /home/customer/run_cron_jobs.sh\"}]" ;; esac'
   run_cron_with "$YES" deploy myhost --every 15
+  [ "$status" -eq 0 ]
+  assert_output_contains "example.com already runs /bin/bash /home/customer/run_cron_jobs.sh (minute */5), nothing changed. Use --force to replace it with every 15 minutes."
+  refute_stub_called '--add'
+  refute_stub_called 'remove'
+}
+
+@test "cron deploy --every 15 --force replaces a runner job that runs every 5 minutes" {
+  stub siteground-stub 'case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"/bin/bash /home/customer/run_cron_jobs.sh\"}]" ;; esac'
+  run_cron_with "$YES" deploy myhost --every 15 --force
   [ "$status" -eq 0 ]
   [[ "$(grep -n -- '--add' "$STUB_LOG" | cut -d: -f1)" -lt "$(grep -n -- '--remove' "$STUB_LOG" | cut -d: -f1)" ]]
   assert_stub_called '^siteground-stub site:cron example\.com --remove 7 --yes$'
@@ -244,9 +253,18 @@ RUNNER5='case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"
   [ -z "$(stub_calls)" ]
 }
 
-@test "cron interval --every 15 --yes adds the new job first, then removes the old runner only" {
+@test "cron interval --every 15 --yes without --force keeps the existing runner job" {
   stub siteground-stub "$RUNNER5"
   run_cli cron interval example.com --every 15 --yes
+  [ "$status" -eq 0 ]
+  assert_output_contains "Use --force to replace it with every 15 minutes."
+  refute_stub_called '--add'
+  refute_stub_called 'remove'
+}
+
+@test "cron interval --every 15 --yes --force adds the new job first, then removes the old runner only" {
+  stub siteground-stub "$RUNNER5"
+  run_cli cron interval example.com --every 15 --yes --force
   [ "$status" -eq 0 ]
   assert_stub_called '^siteground-stub site:cron example\.com --add /bin/bash /home/customer/run_cron_jobs\.sh --at 1-59/15 \* \* \* \*$'
   assert_stub_called '^siteground-stub site:cron example\.com --remove 7 --yes$'
@@ -259,7 +277,7 @@ RUNNER5='case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"
 
 @test "cron interval asks first and changes nothing on no" {
   stub siteground-stub "$RUNNER5"
-  run_cron_with "$NO" interval example.com --every 15
+  run_cron_with "$NO" interval example.com --every 15 --force
   [ "$status" -eq 1 ]
   assert_output_contains "Change the cron runner of example.com to every 15 minutes (1-59/15 * * * *)? -> n"
   refute_stub_called '--add'
@@ -268,7 +286,7 @@ RUNNER5='case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"
 
 @test "cron interval without a terminal and without --yes changes nothing" {
   stub siteground-stub "$RUNNER5"
-  run_cli cron interval example.com --every 15
+  run_cli cron interval example.com --every 15 --force
   [ "$status" -eq 1 ]
   refute_stub_called '--add'
   refute_stub_called '--remove'
@@ -293,7 +311,7 @@ RUNNER5='case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"
 
 @test "cron interval keeps the old job when adding the new one fails" {
   stub siteground-stub 'case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"/bin/bash /home/customer/run_cron_jobs.sh\"}]" ;; *--add*) exit 1 ;; esac'
-  run_cli cron interval example.com --every 15 --yes
+  run_cli cron interval example.com --every 15 --yes --force
   [ "$status" -eq 1 ]
   assert_output_contains "Adding the new cron job to example.com failed, the old one is unchanged."
   refute_stub_called '--remove'
@@ -301,7 +319,7 @@ RUNNER5='case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"
 
 @test "cron interval removes duplicate runner jobs but keeps one at the new schedule" {
   stub siteground-stub 'case "$*" in *--json*) echo "[{\"id\": 7, \"min\": \"*/5\", \"cmd\": \"/bin/bash /home/customer/run_cron_jobs.sh\"}, {\"id\": 9, \"min\": \"1-59/15\", \"cmd\": \"/bin/bash /home/customer/run_cron_jobs.sh\"}]" ;; esac'
-  run_cli cron interval example.com --every 15 --yes
+  run_cli cron interval example.com --every 15 --yes --force
   [ "$status" -eq 0 ]
   assert_stub_called -- '--remove 7 --yes$'
   refute_stub_called 'remove 9'

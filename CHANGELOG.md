@@ -8,12 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `cron interval <domain> [--every 5|15] [--yes]` changes how often the cron runner of a SiteGround site runs, without SSH. It adds the runner job at the new interval from a random start minute and then removes the old runner job, so the site never goes without a cron. Other cron jobs stay. Without a terminal it needs `--yes`.
+- `cron interval <domain> [--every 5|15] [--yes] [--force]` changes how often the cron runner of a SiteGround site runs, without SSH. With `--force` it adds the runner job at the new interval from a random start minute and then removes the old runner job, so the site never goes without a cron. Other cron jobs stay. Without a terminal it needs `--yes`.
 - `siteground mail:login <domain|email>` opens the webmail of a mailbox in the browser without its password, like "Log in to Webmail" in Site Tools. With a domain it asks which mailbox when the site has several; `--email <address>` picks one (also for a mailbox on a parked domain) and `--print` prints the link instead of opening it.
 
 ### Changed
-- `cron deploy` replaces a runner job that runs at another interval instead of skipping it, and takes `--yes` to skip the question.
-- The `CLI.md` instructions for AI agents (version 9) describe this. Run `labelvier ai update` to get them.
+- `cron deploy` still skips a site that already runs the runner; `--force` replaces a runner job at another interval. `--yes` skips the question.
+- The `CLI.md` instructions for AI agents (version 10) describe this. Run `labelvier ai update` to get them.
 
 ## [1.10.0] - 2026-11-27
 

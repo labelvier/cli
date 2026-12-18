@@ -13,7 +13,7 @@ cron() (
   }
 
   # @function deploy
-  # @description Deploy the cron job to a server: upload run_cron_jobs.sh, set DISABLE_WP_CRON and offer to add the cron through SiteGround. Args: <ssh-host> [--every 5|15]; the interval is asked when omitted and the schedule starts at a random minute offset so sites do not all fire at :00.
+  # @description Deploy the cron job to a server: upload run_cron_jobs.sh, set DISABLE_WP_CRON and offer to add the cron through SiteGround. Args: <ssh-host> [--every 5|15] [--yes] [--force]; an existing runner job is skipped unless --force replaces it, the interval is asked when omitted and the schedule starts at a random minute offset so sites do not all fire at :00.
   function deploy() {
     # Check if we have a second argument
     if [ $# -eq 0 ]; then
@@ -23,7 +23,7 @@ cron() (
     SSH=$1
     shift
 
-    local interval="" assume_yes=""
+    local interval="" assume_yes="" force=""
     _cron_parse_options "$@"
 
     # try to login to $SSH and travel to the project folder
@@ -50,7 +50,7 @@ cron() (
   }
 
   # @function interval
-  # @description Change how often the cron runner of a SiteGround site runs, without SSH: adds the runner job at the new interval (random start minute) and then removes the old one. Args: <domain> [--every 5|15] [--yes]; the runner must already be on the site (cron deploy).
+  # @description Change how often the cron runner of a SiteGround site runs, without SSH: with --force it adds the runner job at the new interval (random start minute) and then removes the old one. Args: <domain> [--every 5|15] [--yes] [--force]; without --force an existing runner job is kept, the runner must already be on the site (cron deploy).
   function interval() {
     if [ $# -eq 0 ] || [[ "$1" == --* ]]; then
       echo "Please provide the domain of the site."
@@ -59,7 +59,7 @@ cron() (
     local domain="$1"
     shift
 
-    local interval="" assume_yes=""
+    local interval="" assume_yes="" force=""
     _cron_parse_options "$@"
 
     _set_siteground_cron "$domain" replace-only || exit 1
@@ -81,8 +81,8 @@ cron() (
     echo "${answer:-5}"
   }
 
-  # Parses [--every 5|15] [--yes] into the caller's interval, assume_yes and
-  # cron_schedule. The interval is asked when omitted; the schedule starts at a
+  # Parses [--every 5|15] [--yes] [--force] into the caller's interval,
+  # assume_yes, force and cron_schedule. The interval is asked when omitted; the schedule starts at a
   # random minute offset so sites do not all fire at the same minute.
   function _cron_parse_options() {
     local every=""
@@ -102,6 +102,10 @@ cron() (
           ;;
         --yes|-y)
           assume_yes=1
+          shift
+          ;;
+        --force)
+          force=1
           shift
           ;;
         *)
@@ -153,8 +157,9 @@ cron() (
 
   # Puts the runner's cron job on a site through `labelvier siteground site:cron`.
   # No runner job yet: adds one (unless mode is replace-only). A runner job at
-  # another interval: adds the new one first, then removes the old ones, so the
-  # site never goes without a cron. Already at this interval: changes nothing.
+  # another interval: skipped, unless force is set; then adds the new one first
+  # and removes the old ones, so the site never goes without a cron. Already at
+  # this interval: changes nothing.
   # Asks first unless assume_yes is set. Returns 0 when the site runs the
   # runner at $interval minutes, 1 otherwise. Override the siteground command
   # with CRON_SITEGROUND (tests).
@@ -195,14 +200,21 @@ cron() (
     # Already at this interval when there is exactly one runner job at it.
     # SiteGround does not add a job that already exists with the same schedule,
     # so a runner job at exactly the new minute field is kept, not removed.
-    local new_min="${cron_schedule%% *}" old_ids="" id min same=0 count=0
+    local new_min="${cron_schedule%% *}" old_ids="" old_mins="" id min same=0 count=0
     while read -r id min; do
       count=$((count + 1))
+      old_mins="$old_mins $min"
       [[ "$min" != "$new_min" ]] && old_ids="$old_ids $id"
       [[ "$(_cron_minute_interval "$min")" == "$interval" ]] && same=$((same + 1))
     done <<< "$runners"
     if [[ $count -eq 1 && $same -eq 1 ]]; then
       echo -e "${__green}✓${__reset} $domain already runs $cron_command every $interval minutes, nothing changed."
+      return 0
+    fi
+
+    # Standard is skip: an existing runner job is only replaced with --force.
+    if [[ -z "$force" ]]; then
+      echo -e "${__green}✓${__reset} $domain already runs $cron_command (minute ${old_mins# }), nothing changed. Use --force to replace it with every $interval minutes."
       return 0
     fi
 
