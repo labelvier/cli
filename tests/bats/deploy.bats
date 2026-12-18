@@ -516,3 +516,154 @@ STAGING_PURGE="ssh -p 18765 -o ConnectTimeout=10 stage@staging.example.com cd '/
   assert_output_contains "1.1.0"
   refute_output_contains "1.0.0"
 }
+
+# --- setup ------------------------------------------------------------------
+
+# SiteGround knows example.nl. The stub replaces the siteground function (a
+# function wins over a stub on PATH); site:ssh-key makes the ssh login work.
+stub_setup_siteground() {
+  stub sg-stub 'case "$1" in
+    site:ssh) [ "$2" = "example.nl" ] && echo "ssh -p 18765 u1-abc@c1.sgvps.net" ;;
+    site:ssh-key) touch "$TEST_TMP/key-ok" ;;
+  esac'
+  export DEPLOY_SITEGROUND=sg-stub
+  export DEPLOY_SETUP_RETRY_DELAY=0
+}
+
+# ssh: `true` logs in when $TEST_TMP/key-ok exists; any other command is the
+# path lookup and prints the home folder and the theme folders on the server.
+stub_setup_ssh() {
+  stub ssh 'last="${@: -1}"
+    if [ "$last" = "true" ]; then [ -f "$TEST_TMP/key-ok" ]; exit; fi
+    printf "%s\n" /home/u1-abc site other'
+}
+
+@test "setup without stage or domain prints the usage" {
+  stub_setup_siteground; stub_setup_ssh
+  make_env "OTHER=1"
+  run_cli deploy setup
+  [ "$status" -eq 1 ]
+  assert_output_contains "Usage: labelvier deploy setup <staging|production> <domain>"
+  run_cli deploy setup acceptance example.nl
+  [ "$status" -eq 1 ]
+  assert_output_contains "Usage:"
+  [ -z "$(stub_calls)" ]
+}
+
+@test "setup needs a .env in the current folder" {
+  stub_setup_siteground; stub_setup_ssh
+  run_cli deploy setup staging example.nl
+  [ "$status" -eq 1 ]
+  assert_output_contains "No .env in"
+  [ -z "$(stub_calls)" ]
+}
+
+@test "setup fails when SiteGround does not know the domain" {
+  stub_setup_siteground; stub_setup_ssh
+  make_env "OTHER=1"
+  run_cli deploy setup staging unknown.nl --yes
+  [ "$status" -eq 1 ]
+  assert_output_contains "SiteGround does not know unknown.nl"
+  [ "$(cat .env)" = "OTHER=1" ]
+}
+
+@test "setup staging fills the staging settings and keeps the rest of .env" {
+  stub_setup_siteground; stub_setup_ssh
+  touch "$TEST_TMP/key-ok"
+  make_env "DEV_THEME_PATH=./wp-content/themes/site" "DEPLOY_STAGING_HOSTNAME=old.example.com" "DEPLOY_STAGING_PATH" "OTHER=1"
+  run_cli deploy setup staging https://www.Example.nl/wp-admin <<< "y"
+  [ "$status" -eq 0 ]
+  assert_output_contains "(was: old.example.com)"
+  assert_output_contains ".env updated. Deploy with: labelvier deploy staging"
+  [ "$(cat .env)" = "DEV_THEME_PATH=./wp-content/themes/site
+DEPLOY_STAGING_HOSTNAME=c1.sgvps.net
+DEPLOY_STAGING_PATH=/home/u1-abc/www/example.nl/public_html/wp-content/themes/site
+OTHER=1
+DEPLOY_STAGING_USER=u1-abc
+DEPLOY_STAGING_PORT=18765" ]
+  refute_stub_called "site:ssh-key"
+  assert_stub_line "sg-stub site:ssh example.nl"
+}
+
+@test "setup production writes the production settings and leaves staging alone" {
+  stub_setup_siteground; stub_setup_ssh
+  touch "$TEST_TMP/key-ok"
+  make_env "THEME_FOLDER_NAME=site" "DEPLOY_STAGING_HOSTNAME=staging.example.com"
+  run_cli deploy setup production example.nl --yes
+  [ "$status" -eq 0 ]
+  grep -qx "DEPLOY_STAGING_HOSTNAME=staging.example.com" .env
+  grep -qx "DEPLOY_PRODUCTION_HOSTNAME=c1.sgvps.net" .env
+  grep -qx "DEPLOY_PRODUCTION_PATH=/home/u1-abc/www/example.nl/public_html/wp-content/themes/site" .env
+}
+
+@test "setup writes nothing when the answer is no" {
+  stub_setup_siteground; stub_setup_ssh
+  touch "$TEST_TMP/key-ok"
+  make_env "DEV_THEME_PATH=./wp-content/themes/site"
+  run_cli deploy setup staging example.nl <<< "n"
+  [ "$status" -eq 1 ]
+  assert_output_contains "Nothing written."
+  [ "$(cat .env)" = "DEV_THEME_PATH=./wp-content/themes/site" ]
+}
+
+@test "setup says so when .env is already up to date" {
+  stub_setup_siteground; stub_setup_ssh
+  touch "$TEST_TMP/key-ok"
+  make_env "DEV_THEME_PATH=./wp-content/themes/site" \
+    "DEPLOY_STAGING_HOSTNAME=c1.sgvps.net" "DEPLOY_STAGING_USER=u1-abc" "DEPLOY_STAGING_PORT=18765" \
+    "DEPLOY_STAGING_PATH=/home/u1-abc/www/example.nl/public_html/wp-content/themes/site"
+  run_cli deploy setup staging example.nl
+  [ "$status" -eq 0 ]
+  assert_output_contains ".env is already up to date."
+}
+
+@test "setup authorizes the SSH key through SiteGround when it cannot log in" {
+  stub_setup_siteground; stub_setup_ssh
+  make_env "DEV_THEME_PATH=./wp-content/themes/site"
+  run_cli deploy setup staging example.nl --ssh-key "$HOME/.ssh/work.pub" <<< "y
+y"
+  [ "$status" -eq 0 ]
+  assert_stub_line "sg-stub site:ssh-key example.nl --no-ssh-alias --ssh-key $HOME/.ssh/work.pub"
+  assert_stub_called "ssh -n .* -p 18765 -i $HOME/.ssh/work -o IdentitiesOnly=yes u1-abc@c1.sgvps.net true"
+  grep -qx "DEPLOY_STAGING_USER=u1-abc" .env
+}
+
+@test "setup stops when the key may not be authorized" {
+  stub_setup_siteground; stub_setup_ssh
+  make_env "DEV_THEME_PATH=./wp-content/themes/site"
+  run_cli deploy setup staging example.nl <<< "n"
+  [ "$status" -eq 1 ]
+  assert_output_contains "labelvier siteground site:ssh-key example.nl"
+  refute_stub_called "site:ssh-key"
+}
+
+@test "setup warns when the theme is not on the server yet" {
+  stub_setup_siteground; stub_setup_ssh
+  touch "$TEST_TMP/key-ok"
+  make_env "DEV_THEME_PATH=./wp-content/themes/newtheme"
+  run_cli deploy setup staging example.nl --yes
+  [ "$status" -eq 0 ]
+  assert_output_contains "Theme 'newtheme' is not on the server yet"
+  grep -qx "DEPLOY_STAGING_PATH=/home/u1-abc/www/example.nl/public_html/wp-content/themes/newtheme" .env
+}
+
+@test "setup asks for the theme when .env does not name one" {
+  stub_setup_siteground; stub_setup_ssh
+  touch "$TEST_TMP/key-ok"
+  make_env "OTHER=1"
+  run_cli deploy setup staging example.nl <<< "other
+y"
+  [ "$status" -eq 0 ]
+  assert_output_contains "Themes on the server:"
+  grep -qx "DEPLOY_STAGING_PATH=/home/u1-abc/www/example.nl/public_html/wp-content/themes/other" .env
+}
+
+@test "setup --path skips the path lookup" {
+  stub_setup_siteground; stub_setup_ssh
+  touch "$TEST_TMP/key-ok"
+  make_env "OTHER=1"
+  run_cli deploy setup staging example.nl --path /home/u1-abc/www/example.nl --yes
+  [ "$status" -eq 0 ]
+  grep -qx "DEPLOY_STAGING_PATH=/home/u1-abc/www/example.nl" .env
+  [ "$(stub_calls | grep -c '^ssh ')" -eq 1 ]
+}

@@ -20,6 +20,7 @@ Read that help before you guess flags. Missing arguments are asked for interacti
 | `deploy staging [--all-features]` | Merge the current branch into `staging`, deploy, purge the SiteGround cache |
 | `deploy production [--yes]` | Deploy from master/main or `release/*`, log who deployed, purge the cache |
 | `deploy log [amount]` | Production deploy history of the project |
+| `deploy setup <staging\|production> <domain>` | Fill `DEPLOY_STAGING_*` or `DEPLOY_PRODUCTION_*` in the project `.env` from SiteGround, and authorize your SSH key when it cannot log in yet |
 | `gitops setup\|deployer\|tests\|status` | GitOps for a Laravel project on SiteGround: merges into `develop` and pushes to `staging` deploy to staging through GitHub Actions and Deployer (see below) |
 | `siteground …` | SiteGround hosting through its API (see below) |
 | `uptime-kuma list\|add\|pause\|resume\|delete\|update` | Monitors on status.labelvier.nl (see below) |
@@ -80,4 +81,4 @@ No SSH alias yet? Run `labelvier siteground site:ssh-key <domain>` first.
 
 ## Safety
 
-Many commands change remote servers, git branches or paid hosting. Never run them just to test or explore. Ask the user first for: `deploy`, `release finish`, `create-site`, `site:*` writes (including `site:backup --create`, `site:db-password` and `site:alias --add`), `site:cron --add/--remove`, `gitops setup`, `cron deploy`, `migrate`, `storage cleanup`, `storage convert-to-webp` and `uptime-kuma add/pause/resume/delete/update`. Reading commands (`--help`, `accounts`, `sites`, `site:info`, `site:cron`, `site:backup` and `site:alias` without flags, `gitops status`, `deploy log`, `ssh list`, `uptime-kuma list/session:status`) are safe.
+Many commands change remote servers, git branches or paid hosting. Never run them just to test or explore. Ask the user first for: `deploy` (except `deploy setup`, which changes only the local `.env` and asks before it authorizes a key), `release finish`, `create-site`, `site:*` writes (including `site:backup --create`, `site:db-password` and `site:alias --add`), `site:cron --add/--remove`, `gitops setup`, `cron deploy`, `migrate`, `storage cleanup`, `storage convert-to-webp` and `uptime-kuma add/pause/resume/delete/update`. Reading commands (`--help`, `accounts`, `sites`, `site:info`, `site:cron`, `site:backup` and `site:alias` without flags, `gitops status`, `deploy log`, `ssh list`, `uptime-kuma list/session:status`) are safe.

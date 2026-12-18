@@ -201,6 +201,188 @@ deploy() (
     exit $deploy_status
   }
 
+  # @function setup <staging|production> <domain>
+  # @description Fills DEPLOY_STAGING_* or DEPLOY_PRODUCTION_* (hostname, user, port, theme path) in the project .env from SiteGround and authorizes your SSH key when it cannot log in yet. Use --path to set the path yourself, --ssh-key <file.pub> for another key, --yes to skip the questions.
+  function setup() {
+    local stage="$1" domain="$2"
+    local usage="Usage: labelvier deploy setup <staging|production> <domain> [--path <path>] [--ssh-key <file.pub>] [--yes]"
+    local prefix
+    case "$stage" in
+      staging) prefix="DEPLOY_STAGING" ;;
+      production) prefix="DEPLOY_PRODUCTION" ;;
+      *) echo "$usage"; exit 1 ;;
+    esac
+
+    # flags after the two positional arguments
+    local path="" key_file="" yes=""
+    [ $# -ge 2 ] || { echo "$usage"; exit 1; }
+    shift 2
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --path) path="$2"; shift ;;
+        --path=*) path="${1#--path=}" ;;
+        --ssh-key) key_file="$2"; shift ;;
+        --ssh-key=*) key_file="${1#--ssh-key=}" ;;
+        --yes|-y) yes=1 ;;
+        *) echo -e "${__red}✗ Unknown option: $1${__reset}"; echo "$usage"; exit 1 ;;
+      esac
+      shift
+    done
+
+    # Accept a URL as well (https://www.example.nl/): SiteGround knows the site by its bare domain.
+    domain=$(echo "$domain" | tr '[:upper:]' '[:lower:]' | sed -E 's#^[a-z]+://##; s#/.*$##; s#^www\.##')
+    # The domain ends up in the SiteGround API and in a remote shell command: only plain host names.
+    if ! [[ "$domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+      echo "$usage"
+      exit 1
+    fi
+
+    if [ ! -f .env ]; then
+      echo -e "${__red}✗ No .env in $(pwd). Run this from the project root.${__reset}"
+      exit 1
+    fi
+
+    # 1. Hostname, user and port: `siteground site:ssh` prints "ssh -p <port> <user>@<host>".
+    local sg="${DEPLOY_SITEGROUND:-siteground}" target host user port
+    echo "Looking up $domain in SiteGround..."
+    target=$($sg site:ssh "$domain" </dev/null | sed -n 's/^ssh -p \([0-9]*\) \([^@ ]*\)@\([^ ]*\)$/\1 \2 \3/p' | head -n 1)
+    if [ -z "$target" ]; then
+      echo -e "${__red}✗ SiteGround does not know $domain (or you are not logged in). Check: labelvier siteground login, labelvier siteground sites${__reset}"
+      exit 1
+    fi
+    port=$(echo "$target" | cut -d' ' -f1)
+    user=$(echo "$target" | cut -d' ' -f2)
+    host=$(echo "$target" | cut -d' ' -f3)
+    echo -e "${__green}✔${__reset} $domain: $user@$host, port $port"
+
+    # 2. SSH login: authorize the key through SiteGround when it cannot log in yet.
+    local ssh_extra=()
+    [ -n "$key_file" ] && ssh_extra=(-i "${key_file%.pub}" -o IdentitiesOnly=yes)
+    if _setup_ssh true; then
+      echo -e "${__green}✔${__reset} Your SSH key can log in"
+    else
+      echo "Your SSH key cannot log in on $domain yet."
+      if [ -z "$yes" ] && ! _setup_ask "Authorize ${key_file:-your default public key} on $domain through SiteGround now?"; then
+        echo -e "${__red}✗ Without a login the theme path cannot be checked. Authorize it later with: labelvier siteground site:ssh-key $domain${__reset}"
+        exit 1
+      fi
+      $sg site:ssh-key "$domain" --no-ssh-alias ${key_file:+--ssh-key "$key_file"} </dev/null || {
+        echo -e "${__red}✗ Authorizing the key failed.${__reset}"
+        exit 1
+      }
+      # SiteGround can take a moment to apply a new key.
+      local attempt
+      for attempt in 1 2 3 4 5 6; do
+        _setup_ssh true && break
+        [ "$attempt" -eq 6 ] && {
+          echo -e "${__red}✗ Still cannot log in as $user@$host. SiteGround can take a minute to apply a new key; run this again.${__reset}"
+          exit 1
+        }
+        sleep "${DEPLOY_SETUP_RETRY_DELAY:-10}"
+      done
+      echo -e "${__green}✔${__reset} Your SSH key can log in"
+    fi
+
+    # 3. Path: the theme folder in the SiteGround layout, ~/www/<domain>/public_html/wp-content/themes/<theme>.
+    #    Absolute, because the cache purge runs `cd '<path>'` and a quoted ~ is not expanded.
+    if [ -z "$path" ]; then
+      local remote home themes theme base
+      remote=$(_setup_ssh 'printf "%s\n" "$HOME"; cd "$HOME/www/'"$domain"'/public_html/wp-content/themes" 2>/dev/null || exit 0; for d in */; do [ -d "$d" ] && printf "%s\n" "${d%/}"; done')
+      home=$(echo "$remote" | head -n 1)
+      themes=$(echo "$remote" | tail -n +2)
+      if [ -z "$home" ]; then
+        echo -e "${__red}✗ Could not read the home folder on $host. Pass the path yourself with --path.${__reset}"
+        exit 1
+      fi
+      base="$home/www/$domain/public_html/wp-content/themes"
+
+      # The local theme: the last folder of DEV_THEME_PATH, else THEME_FOLDER_NAME.
+      theme=$(_env_value DEV_THEME_PATH)
+      theme="${theme%/}"
+      theme="${theme##*/}"
+      [ -z "$theme" ] && theme=$(_env_value THEME_FOLDER_NAME)
+
+      if [ -z "$theme" ]; then
+        if [ -n "$yes" ] || [ -z "$themes" ]; then
+          echo -e "${__red}✗ No DEV_THEME_PATH or THEME_FOLDER_NAME in .env. Pass the path yourself with --path.${__reset}"
+          exit 1
+        fi
+        echo "Themes on the server:"
+        echo "$themes" | sed 's/^/  /'
+        read -r -p "Theme folder to deploy to: " theme || exit 1
+        if [ -z "$theme" ] || [[ "$theme" == */* ]]; then
+          echo -e "${__red}✗ '$theme' is not a theme folder name.${__reset}"
+          exit 1
+        fi
+      fi
+
+      if [ -z "$themes" ]; then
+        echo -e "${__red}!${__reset} No themes found in $base: is WordPress installed on $domain?"
+      elif ! echo "$themes" | grep -qxF "$theme"; then
+        echo -e "${__red}!${__reset} Theme '$theme' is not on the server yet, the first deploy puts it there."
+      fi
+      path="$base/$theme"
+    fi
+
+    # 4. Show what changes in .env and write it.
+    local keys=("${prefix}_HOSTNAME" "${prefix}_USER" "${prefix}_PORT" "${prefix}_PATH")
+    local values=("$host" "$user" "$port" "$path")
+    local i current changed=""
+    echo -e "${__bold}$prefix in .env:${__reset}"
+    for i in 0 1 2 3; do
+      current=$(_env_value "${keys[$i]}")
+      if [ "$current" = "${values[$i]}" ]; then
+        echo "  ${keys[$i]}=${values[$i]}"
+      else
+        changed=1
+        echo -e "  ${__green}${keys[$i]}=${values[$i]}${__reset}${current:+  (was: $current)}"
+      fi
+    done
+    if [ -z "$changed" ]; then
+      echo -e "${__green}✔${__reset} .env is already up to date."
+      exit 0
+    fi
+    if [ -z "$yes" ] && ! _setup_ask "Write these to .env?"; then
+      echo "Nothing written."
+      exit 1
+    fi
+    for i in 0 1 2 3; do
+      _set_env_value "${keys[$i]}" "${values[$i]}"
+    done
+    echo -e "${__green}✔${__reset} .env updated. Deploy with: labelvier deploy $stage"
+  }
+
+  # ssh to the target of `setup` ($host, $user, $port, $ssh_extra) without ever asking for a password.
+  function _setup_ssh() {
+    command ssh -n -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 \
+      -p "$port" ${ssh_extra[@]+"${ssh_extra[@]}"} "$user@$host" "$@"
+  }
+
+  # Ask a yes/no question on stdin, yes by default. No answer at all (no stdin) counts as no.
+  function _setup_ask() {
+    local answer
+    read -r -p "$1 [Y/n] " answer || { echo ""; return 1; }
+    case "$answer" in
+      [nN]*) return 1 ;;
+    esac
+  }
+
+  # Set KEY=value in .env: replaces every KEY= (or bare KEY) line, appends the key when it is not there.
+  # Rewrites the file in place, so its permissions stay as they are.
+  function _set_env_value() {
+    local key="$1" value="$2" tmp
+    tmp=$(mktemp) || return 1
+    if grep -qE "^$key(=|\$)" .env; then
+      awk -v k="$key" -v v="$value" '$0 == k || index($0, k "=") == 1 { print k "=" v; next } { print }' .env > "$tmp"
+    else
+      cat .env > "$tmp"
+      [ -s .env ] && [ -n "$(tail -c 1 .env)" ] && echo "" >> "$tmp"
+      echo "$key=$value" >> "$tmp"
+    fi
+    cat "$tmp" > .env
+    rm -f "$tmp"
+  }
+
   # Read one value from the project .env without sourcing it (quotes stripped).
   function _env_value() {
     [ -f .env ] || return 1

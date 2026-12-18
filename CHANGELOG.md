@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `labelvier tools compile` runs the Rust starter kit engine (`l4` 2.0.0-beta.1), bundled for macOS and Linux in `bin/` (`l4-darwin-arm64`, `l4-darwin-x64`, `l4-linux-x64`, `l4-linux-arm64`; the Linux binaries are static and also run in WSL2). It works from the project root and the theme folder, reads the project `.env` and passes the arguments on (`build --prod`). `L4_BIN` runs your own build. Without a binary for this machine it falls back to the theme's old engine (1.x); a failed build does not.
+- `deploy setup <staging|production> <domain>` fills `DEPLOY_STAGING_*` or `DEPLOY_PRODUCTION_*` (hostname, user, port and path) in the project `.env`. It reads the SSH details from SiteGround and takes the theme path from the server: `<home>/www/<domain>/public_html/wp-content/themes/<theme>`, with the theme from `DEV_THEME_PATH` or `THEME_FOLDER_NAME`. When your key cannot log in yet, it asks to authorize it with `siteground site:ssh-key`. It shows the changes and asks before it writes; `--yes` skips the questions, `--path` sets the path yourself and `--ssh-key <file.pub>` uses another key.
 - `siteground mail:login <domain|email>` opens the webmail of a mailbox in the browser without its password, like "Log in to Webmail" in Site Tools. With a domain it asks which mailbox when the site has several; `--email <address>` picks one (also for a mailbox on a parked domain) and `--print` prints the link instead of opening it.
 
 ### Changed
