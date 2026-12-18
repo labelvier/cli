@@ -28,6 +28,10 @@ jobs:
           assert-install: false
           detik-install: false
           file-install: false
+          # Authenticated api.github.com calls: the shared macOS egress IP hits the
+          # 60/hr unauthenticated rate limit and the tarball download 403s.
+          # (as an input: the action maps GITHUB_TOKEN from inputs.github-token)
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install GNU parallel (bats --jobs)
         run: |
