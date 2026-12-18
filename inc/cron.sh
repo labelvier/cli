@@ -23,7 +23,68 @@ cron() (
     SSH=$1
     shift
 
-    # Optional --every 5|15; asked below when not given.
+    local interval="" assume_yes=""
+    _cron_parse_options "$@"
+
+    # try to login to $SSH and travel to the project folder
+    # find the project folder
+    WP_PATH=$(ssh $SSH "find /home/customer/www/*/public_html -maxdepth 0 | grep -E 'public_html$' | head -n 1")
+    if [[ -z "$WP_PATH" ]]; then
+      echo "No project folder found. Exiting."
+      exit 1
+    fi
+    ssh $SSH "cd $WP_PATH && wp config set DISABLE_WP_CRON true --raw"
+    # upload the run_cron_jobs.sh.tpl file to the server
+    scp $current_dir/../templates/run_cron_jobs.sh.tpl $SSH:/home/customer/run_cron_jobs.sh
+    # add chmod +x to the uploaded file
+    ssh $SSH "chmod +x /home/customer/run_cron_jobs.sh"
+    echo -e "${__green}${__bold}Success!${__reset} The cron runner is on the server."
+
+    # The site's domain is the folder name: /home/customer/www/<domain>/public_html.
+    local domain
+    domain=$(echo "$WP_PATH" | sed -n 's#^/home/customer/www/\([^/]*\)/public_html$#\1#p')
+    if ! _set_siteground_cron "$domain"; then
+      echo -e "${__bold}Add the following cronjob to the server:${__reset}"
+      echo -e "${__blue}$cron_schedule $cron_command${__reset}"
+    fi
+  }
+
+  # @function interval
+  # @description Change how often the cron runner of a SiteGround site runs, without SSH: adds the runner job at the new interval (random start minute) and then removes the old one. Args: <domain> [--every 5|15] [--yes]; the runner must already be on the site (cron deploy).
+  function interval() {
+    if [ $# -eq 0 ] || [[ "$1" == --* ]]; then
+      echo "Please provide the domain of the site."
+      exit 1
+    fi
+    local domain="$1"
+    shift
+
+    local interval="" assume_yes=""
+    _cron_parse_options "$@"
+
+    _set_siteground_cron "$domain" replace-only || exit 1
+  }
+
+  local cron_schedule
+  local cron_command="/bin/bash /home/customer/run_cron_jobs.sh"
+
+  # Asks how often the cron should run when --every is not given; defaults to
+  # 5 without a terminal. Tests override this like _confirm.
+  function _cron_ask_interval() {
+    if ! (: < /dev/tty) 2>/dev/null; then
+      echo "No terminal to ask on, defaulting to every 5 minutes." >&2
+      echo 5
+      return
+    fi
+    local answer
+    read -p "Run the cron every how many minutes? [5/15] " answer < /dev/tty
+    echo "${answer:-5}"
+  }
+
+  # Parses [--every 5|15] [--yes] into the caller's interval, assume_yes and
+  # cron_schedule. The interval is asked when omitted; the schedule starts at a
+  # random minute offset so sites do not all fire at the same minute.
+  function _cron_parse_options() {
     local every=""
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -39,6 +100,10 @@ cron() (
           every="${1#*=}"
           shift
           ;;
+        --yes|-y)
+          assume_yes=1
+          shift
+          ;;
         *)
           echo -e "${__red}✗${__reset} Unknown argument: $1"
           exit 1
@@ -47,7 +112,7 @@ cron() (
     done
 
     # CRON_EVERY overrides the question (tests).
-    local interval="${CRON_EVERY:-$every}"
+    interval="${CRON_EVERY:-$every}"
     if [[ -z "$interval" ]]; then
       interval=$(_cron_ask_interval)
     fi
@@ -74,69 +139,87 @@ cron() (
       exit 1
     fi
     cron_schedule="${offset}-59/${interval} * * * *"
-
-    # try to login to $SSH and travel to the project folder
-    # find the project folder
-    WP_PATH=$(ssh $SSH "find /home/customer/www/*/public_html -maxdepth 0 | grep -E 'public_html$' | head -n 1")
-    if [[ -z "$WP_PATH" ]]; then
-      echo "No project folder found. Exiting."
-      exit 1
-    fi
-    ssh $SSH "cd $WP_PATH && wp config set DISABLE_WP_CRON true --raw"
-    # upload the run_cron_jobs.sh.tpl file to the server
-    scp $current_dir/../templates/run_cron_jobs.sh.tpl $SSH:/home/customer/run_cron_jobs.sh
-    # add chmod +x to the uploaded file
-    ssh $SSH "chmod +x /home/customer/run_cron_jobs.sh"
-    echo -e "${__green}${__bold}Success!${__reset} The cron runner is on the server."
-
-    # The site's domain is the folder name: /home/customer/www/<domain>/public_html.
-    local domain
-    domain=$(echo "$WP_PATH" | sed -n 's#^/home/customer/www/\([^/]*\)/public_html$#\1#p')
-    if ! _add_siteground_cron "$domain"; then
-      echo -e "${__bold}Add the following cronjob to the server:${__reset}"
-      echo -e "${__blue}$cron_schedule $cron_command${__reset}"
-    fi
   }
 
-  local cron_schedule
-  local cron_command="/bin/bash /home/customer/run_cron_jobs.sh"
-
-  # Asks how often the cron should run when --every is not given; defaults to
-  # 5 without a terminal. Tests override this like _confirm.
-  function _cron_ask_interval() {
-    if ! (: < /dev/tty) 2>/dev/null; then
-      echo "No terminal to ask on, defaulting to every 5 minutes." >&2
-      echo 5
-      return
-    fi
-    local answer
-    read -p "Run the cron every how many minutes? [5/15] " answer < /dev/tty
-    echo "${answer:-5}"
+  # The interval in minutes of a cron minute field that runs every hour:
+  # "*/15" and "1-59/15" give 15, "*" gives 1; anything else prints nothing.
+  function _cron_minute_interval() {
+    case "$1" in
+      '*') echo 1 ;;
+      '*/'*) echo "${1#*/}" ;;
+      *-59/*) echo "${1#*/}" ;;
+    esac
   }
 
-  # Offers to add the runner's cron job through `labelvier siteground site:cron`.
-  # Returns 0 when the job is on the site (added now or already there), 1 when
-  # it was not added: declined, no terminal, unknown domain or a failed call.
-  # Override the siteground command with CRON_SITEGROUND (tests).
-  function _add_siteground_cron() {
-    local domain="$1" sg="${CRON_SITEGROUND:-siteground}" jobs
+  # Puts the runner's cron job on a site through `labelvier siteground site:cron`.
+  # No runner job yet: adds one (unless mode is replace-only). A runner job at
+  # another interval: adds the new one first, then removes the old ones, so the
+  # site never goes without a cron. Already at this interval: changes nothing.
+  # Asks first unless assume_yes is set. Returns 0 when the site runs the
+  # runner at $interval minutes, 1 otherwise. Override the siteground command
+  # with CRON_SITEGROUND (tests).
+  function _set_siteground_cron() {
+    local domain="$1" mode="${2:-}" sg="${CRON_SITEGROUND:-siteground}" jobs runners
     # The domain goes to the SiteGround API: only plain host names.
-    [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || return 1
+    if ! [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+      echo -e "${__red}✗${__reset} Invalid domain '$domain'."
+      return 1
+    fi
 
-    _confirm "Add this cron job to $domain through SiteGround now?" || return 1
+    if [[ "$mode" != replace-only && -z "$assume_yes" ]]; then
+      _confirm "Add this cron job to $domain through SiteGround now?" || return 1
+    fi
 
     if ! jobs=$($sg site:cron "$domain" --json); then
       echo -e "${__red}✗${__reset} Could not read the cron jobs of $domain. Logged in? Check: labelvier siteground session:status"
       return 1
     fi
-    if grep -qF "$cron_command" <<< "$jobs"; then
-      echo -e "${__green}✓${__reset} $domain already runs $cron_command, nothing added."
-      return 0
-    fi
-    if ! $sg site:cron "$domain" --add "$cron_command" --at "$cron_schedule"; then
-      echo -e "${__red}✗${__reset} Adding the cron job to $domain failed."
+    # One line per runner job: "<id> <minute field>".
+    if ! runners=$(jq -r --arg cmd "$cron_command" '.[] | select(.cmd == $cmd) | "\(.id) \(.min)"' <<< "$jobs"); then
+      echo -e "${__red}✗${__reset} Could not parse the cron jobs of $domain."
       return 1
     fi
+
+    if [[ -z "$runners" ]]; then
+      if [[ "$mode" == replace-only ]]; then
+        echo -e "${__red}✗${__reset} $domain has no $cron_command cron job. Put the runner on the site first: labelvier cron deploy <ssh-host>"
+        return 1
+      fi
+      if ! $sg site:cron "$domain" --add "$cron_command" --at "$cron_schedule"; then
+        echo -e "${__red}✗${__reset} Adding the cron job to $domain failed."
+        return 1
+      fi
+      return 0
+    fi
+
+    # Already at this interval when there is exactly one runner job at it.
+    # SiteGround does not add a job that already exists with the same schedule,
+    # so a runner job at exactly the new minute field is kept, not removed.
+    local new_min="${cron_schedule%% *}" old_ids="" id min same=0 count=0
+    while read -r id min; do
+      count=$((count + 1))
+      [[ "$min" != "$new_min" ]] && old_ids="$old_ids $id"
+      [[ "$(_cron_minute_interval "$min")" == "$interval" ]] && same=$((same + 1))
+    done <<< "$runners"
+    if [[ $count -eq 1 && $same -eq 1 ]]; then
+      echo -e "${__green}✓${__reset} $domain already runs $cron_command every $interval minutes, nothing changed."
+      return 0
+    fi
+
+    if [[ "$mode" == replace-only && -z "$assume_yes" ]]; then
+      _confirm "Change the cron runner of $domain to every $interval minutes ($cron_schedule)?" || return 1
+    fi
+    if ! $sg site:cron "$domain" --add "$cron_command" --at "$cron_schedule"; then
+      echo -e "${__red}✗${__reset} Adding the new cron job to $domain failed, the old one is unchanged."
+      return 1
+    fi
+    for id in $old_ids; do
+      if ! $sg site:cron "$domain" --remove "$id" --yes; then
+        echo -e "${__red}✗${__reset} Removing old cron job #$id from $domain failed: the runner now runs twice. Remove it with: labelvier siteground site:cron $domain --remove $id"
+        return 1
+      fi
+    done
+    echo -e "${__green}✓${__reset} $domain now runs $cron_command every $interval minutes ($cron_schedule)."
   }
 
   main "$@"
