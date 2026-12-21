@@ -1,4 +1,4 @@
-<!-- labelvier-ai-version: 10 -->
+<!-- labelvier-ai-version: 11 -->
 # Label Vier CLI
 
 `labelvier` (shorthand `l4`) is the team's command tool. It is installed on every developer machine. Use it before you script something yourself or click through a hosting panel: releases, deploys, SiteGround sites and backups, GitOps for Laravel, cron, SSH aliases and storage are covered.
@@ -57,7 +57,7 @@ Credentials and sessions live in `~/.config/labelvier/siteground`. Never print, 
 ### Real WordPress cron on SiteGround
 
 1. `labelvier cron deploy <ssh-alias> [--every 5|15]` uploads the runner and disables WP-Cron. In a terminal it asks the interval (5 or 15 minutes, default 5) and then offers to add the cron job through SiteGround (and skips it when the site already has it). The schedule starts at a random minute offset within the interval, e.g. `1-59/15 * * * *` fires at :01, :16, :31, :46, so not every site fires at :00.
-2. A site that already has the runner keeps its job: the standard is skip. `--force` replaces a runner job at another interval, in `cron deploy` and in `cron interval`. To change only the interval, without SSH: `labelvier cron interval <domain> --every 15 --yes --force`. It adds the new job first and then removes the old runner job, so the site never goes without a cron, and changes nothing when the site already runs at that interval. Other cron jobs on the site stay.
+2. A site that already has the runner keeps its job: the standard is skip. `--force` replaces a runner job at another interval, in `cron deploy` and in `cron interval`. To change only the interval, without SSH: `labelvier cron interval <domain> --every 15 --yes --force`. It adds the new job first and then removes the old runner job, so the site never goes without a cron, and changes nothing when the site already runs at that interval from its own start minute (`3-59/5`). A runner at `*/5` fires at the same minute as every other site: `cron interval <domain> --every 5 --yes --force` keeps it at 5 minutes but gives it a random start minute. Other cron jobs on the site stay.
 3. Without a terminal there is no question: every 5 minutes from offset 1, add the job with `labelvier siteground site:cron <domain> --add "/bin/bash /home/customer/run_cron_jobs.sh" --at "1-59/5 * * * *"`.
 
 No SSH alias yet? Run `labelvier siteground site:ssh-key <domain>` first.
