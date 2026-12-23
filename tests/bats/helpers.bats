@@ -507,3 +507,51 @@ LOAD_NVM_FROM_NVM_DIR='_load_nvm() { type nvm >/dev/null 2>&1 && return 0; [ -s 
   assert_output_contains "rc=1"
   refute_stub_called '^curl'
 }
+
+@test "_json_complete is true for one complete JSON document only" {
+  run_in_cli '_json_complete "{\"a\": 1}" && echo complete || echo incomplete'
+  [ "$output" = "complete" ]
+  run_in_cli '_json_complete "{
+  \"a\": 1," && echo complete || echo incomplete'
+  [ "$output" = "incomplete" ]
+}
+
+@test "_ask_secret_input returns 2 without a terminal" {
+  run_in_cli_notty '_ask_secret_input "Key: "; echo "rc=$?"'
+  [ "$output" = "rc=2" ]
+}
+
+# _ask_secret_input on a pty: the pasted multi-line JSON (with a line longer
+# than macOS's 1024 canonical limit) comes back whole and is not echoed.
+@test "_ask_secret_input reads pasted multi-line JSON silently, long lines included" {
+  command -v expect >/dev/null 2>&1 || skip "expect is not installed"
+  cat > "$TEST_TMP/paste.exp" <<'EXP'
+set timeout 10
+set cmd [lindex $argv 0]
+spawn bash -c $cmd
+expect "Key: "
+set long [string repeat "x" 3000]
+send "\{\r"
+send "  \"private_key\": \"SECRET-$long\"\r"
+send "\}\r"
+expect eof
+EXP
+  run expect "$TEST_TMP/paste.exp" "$CLI_PRELUDE; out=\$(_ask_secret_input 'Key: ' 2>/dev/null); echo \"len=\${#out}\"; echo \"\$out\" | jq -e '.private_key | length > 3000' >/dev/null && echo parsed"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"parsed"* ]]
+  [[ "$output" != *"SECRET-xxx"* ]]
+}
+
+@test "_ask_secret_input returns a path as typed" {
+  command -v expect >/dev/null 2>&1 || skip "expect is not installed"
+  cat > "$TEST_TMP/path.exp" <<'EXP'
+set timeout 10
+set cmd [lindex $argv 0]
+spawn bash -c $cmd
+expect "Key: "
+send "~/key.json\r"
+expect eof
+EXP
+  run expect "$TEST_TMP/path.exp" "$CLI_PRELUDE; out=\$(_ask_secret_input 'Key: ' 2>/dev/null); echo \"got=\$out\""
+  [[ "$output" == *"got=~/key.json"* ]]
+}
