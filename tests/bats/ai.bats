@@ -632,7 +632,7 @@ gtm_key_json() {
   [ "$status" -eq 0 ]
   local dest="$HOME/.config/labelvier/lv-reporting.json"
   cmp -s "$src" "$dest"
-  [ "$(stat -f '%Lp' "$dest" 2>/dev/null || stat -c '%a' "$dest")" = "600" ]
+  [ "$(file_mode "$dest")" = "600" ]
   assert_output_contains "Saved the key in ~/.config/labelvier/lv-reporting.json"
   refute_output_contains "SECRET-KEY-VALUE"
 }
@@ -656,7 +656,7 @@ gtm_key_json() {
   [ "$status" -eq 0 ]
   local dest="$HOME/.config/labelvier/lv-reporting.json"
   cmp -s "$BATS_TEST_TMPDIR/expected.json" "$dest"
-  [ "$(stat -f '%Lp' "$dest" 2>/dev/null || stat -c '%a' "$dest")" = "600" ]
+  [ "$(file_mode "$dest")" = "600" ]
   assert_output_contains "Saved the key"
   assert_output_contains "~/.config/labelvier/lv-reporting.json"
   refute_output_contains "SECRET-KEY-VALUE"

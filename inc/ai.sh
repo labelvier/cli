@@ -32,6 +32,10 @@ ai() (
   local gtm_skill_dir="$claude_dir/skills/gtm"
   local gtm_skill_tpl_dir="$claude_tpl_dir/skills/gtm"
   local gtm_key_file="$HOME/.config/labelvier/lv-reporting.json"
+  # Display form with ~. Via a variable: a literal ~ in ${var/#pat/~} is
+  # tilde-expanded again by bash 4+/5 (Linux), but not by bash 3.2 (macOS).
+  local __tilde='~'
+  local gtm_key_shown="${gtm_key_file/#$HOME/$__tilde}"
 
   # Every template carries a "labelvier-ai-version: <n>" stamp. install/check
   # compare it with the installed copy, so outdated files get noticed and
@@ -552,11 +556,11 @@ ai() (
   # missing terminal, empty answer or invalid key only leads to a hint: the
   # install goes on.
   function _setup_gtm_key() {
-    local hint="Keep the key in a password manager (e.g. Apple Passwords, item lv-reporting) and paste the whole JSON when the CLI asks for it, or put it in ${__blue}${gtm_key_file/#$HOME/~}${__reset} yourself (or point ${__bold}GTM_SERVICE_ACCOUNT_FILE${__reset} at it). It never goes in a repo or a chat."
+    local hint="Keep the key in a password manager (e.g. Apple Passwords, item lv-reporting) and paste the whole JSON when the CLI asks for it, or put it in ${__blue}$gtm_key_shown${__reset} yourself (or point ${__bold}GTM_SERVICE_ACCOUNT_FILE${__reset} at it). It never goes in a repo or a chat."
 
     echo
     if _gtm_key_valid "$gtm_key_file"; then
-      echo -e "${__green}✓${__reset} GTM service account key found at ${gtm_key_file/#$HOME/~}"
+      echo -e "${__green}✓${__reset} GTM service account key found at $gtm_key_shown"
       return 0
     fi
 
@@ -586,13 +590,13 @@ ai() (
           return 0
         fi
         if [ "$path" -ef "$gtm_key_file" ]; then
-          echo -e "${__green}✓${__reset} GTM service account key found at ${gtm_key_file/#$HOME/~}"
+          echo -e "${__green}✓${__reset} GTM service account key found at $gtm_key_shown"
           return 0
         fi
         mkdir -p "$(dirname "$gtm_key_file")"
         (umask 077; cp "$path" "$gtm_key_file")
         chmod 600 "$gtm_key_file"
-        echo -e "${__green}Saved${__reset} the key in ${gtm_key_file/#$HOME/~}"
+        echo -e "${__green}Saved${__reset} the key in $gtm_key_shown"
         return 0
         ;;
     esac
@@ -606,7 +610,7 @@ ai() (
     chmod 600 "$gtm_key_file"
     local email
     email=$(printf '%s\n' "$answer" | _gtm_key_email)
-    echo -e "${__green}Saved${__reset} the key${email:+ for $email} in ${gtm_key_file/#$HOME/~}"
+    echo -e "${__green}Saved${__reset} the key${email:+ for $email} in $gtm_key_shown"
   }
 
   # Installs the optional GTM/GA4 skill (several files + a venv). When it is
