@@ -5,7 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.11.0] - 2026-12-24
+
+### Added
+- `cron interval <domain> [--every 5|15] [--yes] [--force]` changes how often the cron runner of a SiteGround site runs, without SSH. With `--force` it adds the runner job at the new interval from a random start minute and then removes the old runner job, so the site never goes without a cron. Other cron jobs stay. Without a terminal it needs `--yes`.
+- `labelvier tools compile` runs the Rust starter kit engine (`l4` 2.0.0-beta.1), bundled for macOS and Linux in `bin/` (`l4-darwin-arm64`, `l4-darwin-x64`, `l4-linux-x64`, `l4-linux-arm64`; the Linux binaries are static and also run in WSL2). It works from the project root and the theme folder, reads the project `.env` and passes the arguments on (`build --prod`). `L4_BIN` runs your own build. Without a binary for this machine it falls back to the theme's old engine (1.x); a failed build does not.
+- `siteground mail:login <domain|email>` opens the webmail of a mailbox in the browser without its password, like "Log in to Webmail" in Site Tools. With a domain it asks which mailbox when the site has several; `--email <address>` picks one (also for a mailbox on a parked domain) and `--print` prints the link instead of opening it.
+
+### Changed
+- `cron deploy` still skips a site that already runs the runner; `--force` replaces a runner job at another interval. `--yes` skips the question.
+- `cron interval --force` and `cron deploy --force` also spread a runner job at the same interval without its own start minute: `*/5` becomes e.g. `3-59/5`, so sites that stay at 5 minutes no longer all fire at once. A job that already has its own start minute is left alone.
+- The `CLI.md` instructions for AI agents (version 11) describe this. Run `labelvier ai update` to get them.
+
+### Fixed
+- `cron interval --force` and `cron deploy --force` remove old runner jobs from the highest id down. SiteGround renumbers the jobs after a delete, so on a site with several runner jobs the second delete could hit the wrong job.
+- `siteground login` no longer saves the expired session of a previous login. The browser profile is kept between logins, so the old session was still in the page when the login started; the command took that one and reported "Session saved" while `session:status` stayed expired. It now waits for a session whose refresh token is still valid.
 
 ## [1.10.0] - 2026-11-27
 

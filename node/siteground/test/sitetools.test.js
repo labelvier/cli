@@ -282,6 +282,16 @@ test('Backups: createBackup() keeps polling past the default attempts and throws
 	assert.equal(calls.filter((c) => c.endpoint === '/task/T9').length, 3);
 });
 
+test('Email: emailAccounts lists /email, webmailLoginUrl trades the site token for a webmail link', async (t) => {
+	const token = siteToken();
+	const { st, sg } = client(t, { 'GET /email': [{ id: 8, name: 'info', domain_name: 'x.nl' }] }, { token });
+	sg.post = mock.fn(async (path, body) => (body.email === 'info@x.nl' ? { web_app_token: 'a+b/c' } : {}));
+	assert.deepEqual(await st.emailAccounts(), [{ id: 8, name: 'info', domain_name: 'x.nl' }]);
+	assert.equal(await st.webmailLoginUrl('info@x.nl'), `https://${API_URL}/webmail/mail?token=a%2Bb%2Fc`);
+	assert.deepEqual(sg.post.mock.calls[0].arguments, ['/auth/webapp-autologin', { email: 'info@x.nl', token, server_hostname: API_URL }]);
+	await assert.rejects(st.webmailLoginUrl('nope@x.nl'), /No webmail login token returned for nope@x\.nl/);
+});
+
 test('WordPress: wordpressApps lists /wordpress, wpAutoLoginUrl PUTs auto_login=1 and returns the link', async (t) => {
 	const { st, calls } = client(t, {
 		'GET /wordpress': [{ id: 2, app: 'wordpress' }],

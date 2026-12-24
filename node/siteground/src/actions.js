@@ -444,6 +444,25 @@ export async function adminLoginUrl(st, app, { adminDomain = PREFERRED_ADMIN_DOM
 	return url;
 }
 
+// --- Webmail ------------------------------------------------------------------
+
+/** Email addresses of the mailboxes on a site, sorted. */
+export async function mailboxes(st) {
+	return ((await st.emailAccounts()) || []).map((m) => `${m.name}@${m.domain_name}`.toLowerCase()).sort();
+}
+
+/**
+ * The mailbox to log in to. `email` must be one of the addresses; without it the site must have
+ * exactly one mailbox. Returns null when there are several and none was named (the caller asks).
+ */
+export function pickMailbox(addresses, email) {
+	if (!addresses.length) throw new Error('This site has no mailboxes');
+	if (!email) return addresses.length === 1 ? addresses[0] : null;
+	const match = addresses.find((a) => a === email.toLowerCase());
+	if (!match) throw new Error(`No mailbox "${email}" (found: ${addresses.join(', ')})`);
+	return match;
+}
+
 /** Open a URL in the default browser. Returns false when no opener is available. */
 export async function openInBrowser(url) {
 	const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
