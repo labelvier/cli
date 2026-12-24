@@ -197,18 +197,20 @@ cron() (
       return 0
     fi
 
-    # Already at this interval when there is exactly one runner job at it.
-    # SiteGround does not add a job that already exists with the same schedule,
-    # so a runner job at exactly the new minute field is kept, not removed.
+    # Already done when there is exactly one runner job at this interval with
+    # its own start minute ("3-59/5"). "*/5" fires at the same minute on every
+    # site, so --force spreads it too. SiteGround does not add a job that
+    # already exists with the same schedule, so a runner job at exactly the new
+    # minute field is kept, not removed.
     local new_min="${cron_schedule%% *}" old_ids="" old_mins="" id min same=0 count=0
     while read -r id min; do
       count=$((count + 1))
       old_mins="$old_mins $min"
       [[ "$min" != "$new_min" ]] && old_ids="$old_ids $id"
-      [[ "$(_cron_minute_interval "$min")" == "$interval" ]] && same=$((same + 1))
+      [[ "$min" =~ ^[0-9]+-59/[0-9]+$ && "$(_cron_minute_interval "$min")" == "$interval" ]] && same=$((same + 1))
     done <<< "$runners"
     if [[ $count -eq 1 && $same -eq 1 ]]; then
-      echo -e "${__green}✓${__reset} $domain already runs $cron_command every $interval minutes, nothing changed."
+      echo -e "${__green}✓${__reset} $domain already runs $cron_command every $interval minutes (minute ${old_mins# }), nothing changed."
       return 0
     fi
 
@@ -225,7 +227,9 @@ cron() (
       echo -e "${__red}✗${__reset} Adding the new cron job to $domain failed, the old one is unchanged."
       return 1
     fi
-    for id in $old_ids; do
+    # SiteGround renumbers the jobs after a delete, so a lower id stays valid
+    # only when the higher ones go first.
+    for id in $(tr ' ' '\n' <<< "$old_ids" | sort -rn); do
       if ! $sg site:cron "$domain" --remove "$id" --yes; then
         echo -e "${__red}✗${__reset} Removing old cron job #$id from $domain failed: the runner now runs twice. Remove it with: labelvier siteground site:cron $domain --remove $id"
         return 1

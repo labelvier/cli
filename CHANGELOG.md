@@ -14,7 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `cron deploy` still skips a site that already runs the runner; `--force` replaces a runner job at another interval. `--yes` skips the question.
-- The `CLI.md` instructions for AI agents (version 10) describe this. Run `labelvier ai update` to get them.
+- `cron interval --force` and `cron deploy --force` also spread a runner job at the same interval without its own start minute: `*/5` becomes e.g. `3-59/5`, so sites that stay at 5 minutes no longer all fire at once. A job that already has its own start minute is left alone.
+- The `CLI.md` instructions for AI agents (version 11) describe this. Run `labelvier ai update` to get them.
+
+### Fixed
+- `cron interval --force` and `cron deploy --force` remove old runner jobs from the highest id down. SiteGround renumbers the jobs after a delete, so on a site with several runner jobs the second delete could hit the wrong job.
 
 ## [1.10.0] - 2026-11-27
 
