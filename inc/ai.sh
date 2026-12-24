@@ -26,6 +26,9 @@ ai() (
   # Claude Code skill for the Label Vier Dashboard API: a single SKILL.md, no deps.
   local dashboard_skill_dir="$claude_dir/skills/label-vier-dashboard-api"
   local dashboard_skill_tpl="$claude_tpl_dir/skills/label-vier-dashboard-api/SKILL.md.tpl"
+  # Claude Code skill with the Label Vier tone of voice: a single SKILL.md, no deps, no token.
+  local tone_skill_dir="$claude_dir/skills/label-vier-tone-of-voice"
+  local tone_skill_tpl="$claude_tpl_dir/skills/label-vier-tone-of-voice/SKILL.md.tpl"
 
   # Every template carries a "labelvier-ai-version: <n>" stamp. install/check
   # compare it with the installed copy, so outdated files get noticed and
@@ -477,6 +480,45 @@ ai() (
       "Create one in the dashboard: Nova → user menu → ${__blue}API keys${__reset} → Create API key (read-only unless the skill should edit contacts)."
   }
 
+  # Installs the tone of voice skill (one SKILL.md, no token). Optional, with
+  # the same rules as the dashboard skill: ask when it is missing (no terminal
+  # = skip), refresh an outdated copy, overwrite an up-to-date one with --force.
+  function _install_tone_skill() {
+    local force="$1" target="$tone_skill_dir/SKILL.md"
+
+    if [ ! -f "$tone_skill_tpl" ]; then
+      echo -e "${__red}Template not found:${__reset} $tone_skill_tpl"
+      return 1
+    fi
+
+    local file_status
+    file_status=$(_file_status "$target" "$tone_skill_tpl")
+    if [ "$file_status" = "missing" ] && ! _confirm "Install the optional Label Vier tone of voice skill (writing and editing texts for Label Vier)?"; then
+      echo "Skipped the tone of voice skill. Run this install again to add it later."
+      return 0
+    fi
+    if [ "$file_status" = "ok" ] && [ "$force" -ne 0 ]; then
+      echo -e "Up to date, skipped: $target (version $(_file_version "$target")) ${__blue}(--force to overwrite)${__reset}"
+    else
+      if [ "$file_status" = "outdated" ]; then
+        local old_version
+        old_version=$(_file_version "$target")
+        echo -e "tone of voice skill is outdated (installed: ${__bold}${old_version:-unversioned}${__reset}, available: ${__bold}$(_file_version "$tone_skill_tpl")${__reset}), updating."
+      fi
+      mkdir -p "$tone_skill_dir"
+      cp "$tone_skill_tpl" "$target"
+      echo -e "${__green}Installed${__reset} $target"
+    fi
+  }
+
+  # Removes the tone of voice skill directory.
+  function _remove_tone_skill() {
+    if [ -d "$tone_skill_dir" ]; then
+      rm -rf "$tone_skill_dir"
+      echo -e "${__green}Removed${__reset} $tone_skill_dir"
+    fi
+  }
+
   # Removes the dashboard skill directory. The key in ~/.claude/.env stays.
   function _remove_dashboard_skill() {
     if [ -d "$dashboard_skill_dir" ]; then
@@ -681,7 +723,7 @@ ai() (
 
   # ---------------------------------------------------------------------------
   # @function claude
-  # @description Installs the global GLOBAL.md/CLI.md/WORDPRESS.md/ANGULAR.md/BACKEND.md config (wired into your own CLAUDE.md; BACKEND.md loads LARAVEL.md on demand), the timesheet skill, the optional dashboard skill, the toon hook, rtk, fa and the caveman plugin. Subcommands: install, uninstall.
+  # @description Installs the global GLOBAL.md/CLI.md/WORDPRESS.md/ANGULAR.md/BACKEND.md config (wired into your own CLAUDE.md; BACKEND.md loads LARAVEL.md on demand), the timesheet skill, the optional dashboard and tone of voice skills, the toon hook, rtk, fa and the caveman plugin. Subcommands: install, uninstall.
   # ---------------------------------------------------------------------------
   function claude() {
     case "$1" in
@@ -712,7 +754,7 @@ ai() (
   # Shared between the full doc below and `claude <sub> --help`.
   function _claude_subcommand_description() {
     case "$1" in
-      install) echo -e "${__bold}install${__reset} - Installs config files, the timesheet skill, the optional dashboard skill, the toon hook, rtk, fa and the caveman plugin. Flags: --force, --skip-hook" ;;
+      install) echo -e "${__bold}install${__reset} - Installs config files, the timesheet skill, the optional dashboard and tone of voice skills, the toon hook, rtk, fa and the caveman plugin. Flags: --force, --skip-hook" ;;
       uninstall) echo -e "${__bold}uninstall${__reset} - Removes the toon hook and config files (asks for confirmation)" ;;
       *) echo -e "${__bold}$1${__reset}" ;;
     esac
@@ -784,6 +826,9 @@ ai() (
     _install_dashboard_skill "$force"
 
     echo
+    _install_tone_skill "$force"
+
+    echo
     _require_rtk
 
     echo
@@ -810,6 +855,7 @@ ai() (
     echo -e "  - the caveman plugin and its marketplace registration, if installed"
     echo -e "  - the timesheet skill ($skill_dir), if installed"
     echo -e "  - the dashboard skill ($dashboard_skill_dir), if installed"
+    echo -e "  - the tone of voice skill ($tone_skill_dir), if installed"
 
     local pair target
     while IFS= read -r pair; do
@@ -829,6 +875,7 @@ ai() (
     _remove_caveman
     _remove_skill
     _remove_dashboard_skill
+    _remove_tone_skill
 
     # Delegate to rtk's own uninstall rather than reimplementing it — it
     # removes RTK.md, its settings.json hook entry, and usually the @RTK.md
@@ -855,7 +902,7 @@ ai() (
 
   # ---------------------------------------------------------------------------
   # @function mistral
-  # @description Sets up Mistral Vibe: the GLOBAL/CLI/WORDPRESS/ANGULAR/BACKEND config in ~/.vibe/AGENTS.md, LARAVEL.md, the timesheet/dashboard/basecamp skills, rtk and caveman. Subcommands: install, uninstall.
+  # @description Sets up Mistral Vibe: the GLOBAL/CLI/WORDPRESS/ANGULAR/BACKEND config in ~/.vibe/AGENTS.md, LARAVEL.md, the timesheet/dashboard/tone of voice/basecamp skills, rtk and caveman. Subcommands: install, uninstall.
   # ---------------------------------------------------------------------------
   function mistral() {
     case "$1" in
@@ -981,6 +1028,7 @@ ai() (
   function _vibe_skill_links() {
     echo "timesheet:$skill_dir:required"
     echo "label-vier-dashboard-api:$dashboard_skill_dir:optional"
+    echo "label-vier-tone-of-voice:$tone_skill_dir:optional"
     echo "basecamp:$HOME/.agents/skills/basecamp:optional"
   }
 
@@ -1378,7 +1426,7 @@ ai() (
 
   # ---------------------------------------------------------------------------
   # @function check
-  # @description Checks basecamp, npm, fa, toon, rtk, the caveman plugin, the timesheet and dashboard skills, the Claude Code config and, when present, the Mistral Vibe config.
+  # @description Checks basecamp, npm, fa, toon, rtk, the caveman plugin, the timesheet, dashboard and tone of voice skills, the Claude Code config and, when present, the Mistral Vibe config.
   # ---------------------------------------------------------------------------
   function check() {
     local output
@@ -1531,6 +1579,16 @@ ai() (
       else
         echo -e "${__red}✗${__reset} LV_DASHBOARD_API_KEY ${__red}(not set in $claude_dir/.env, run: labelvier ai claude install)${__reset}"
       fi
+    fi
+
+    local tone_status
+    tone_status=$(_file_status "$tone_skill_dir/SKILL.md" "$tone_skill_tpl")
+    if [ "$tone_status" = "missing" ]; then
+      echo -e "- $tone_skill_dir (tone of voice skill, optional, not installed)"
+    elif [ "$tone_status" = "outdated" ]; then
+      echo -e "${__red}✗${__reset} $tone_skill_dir (tone of voice skill) ${__red}(outdated: installed $(_file_version "$tone_skill_dir/SKILL.md"), available $(_file_version "$tone_skill_tpl"); run: labelvier ai claude install)${__reset}"
+    else
+      echo -e "${__green}✓${__reset} $tone_skill_dir (tone of voice skill, version $(_file_version "$tone_skill_dir/SKILL.md"))"
     fi
 
     if _hook_registered; then

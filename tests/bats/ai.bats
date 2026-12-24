@@ -28,6 +28,7 @@ setup() {
   SETTINGS="$CLAUDE_DIR/settings.json"
   SKILL_DIR="$CLAUDE_DIR/skills/timesheet"
   DASH_SKILL="$CLAUDE_DIR/skills/label-vier-dashboard-api/SKILL.md"
+  TONE_SKILL="$CLAUDE_DIR/skills/label-vier-tone-of-voice/SKILL.md"
   PLUGINS="$TEST_TMP/plugins"
   mkdir -p "$PLUGINS"
 
@@ -217,6 +218,7 @@ hook_entries_in_settings() {
   assert_output_contains "(timesheet skill) (missing or incomplete"
   assert_output_contains "✗ TIMESHEET_API_TOKEN (not set in $ENV_FILE"
   assert_output_contains "(dashboard skill, optional, not installed)"
+  assert_output_contains "(tone of voice skill, optional, not installed)"
   assert_output_contains "(toon hook) (missing"
   # The dashboard key is only checked once that optional skill is installed.
   refute_output_contains "LV_DASHBOARD_API_KEY"
@@ -258,6 +260,17 @@ hook_entries_in_settings() {
   run_ai check
   assert_output_contains "✓ LV_DASHBOARD_API_KEY set"
   assert_output_contains "✓ TIMESHEET_API_TOKEN set"
+}
+
+@test "ai check reports the tone of voice skill with its version, or as outdated" {
+  mkdir -p "$(dirname "$TONE_SKILL")"
+  cp "$TPL_DIR/skills/label-vier-tone-of-voice/SKILL.md.tpl" "$TONE_SKILL"
+  run_ai check
+  assert_output_contains "✓ $(dirname "$TONE_SKILL") (tone of voice skill, version $(template_version "$TONE_SKILL"))"
+
+  echo "<!-- labelvier-ai-version: 0 -->" > "$TONE_SKILL"
+  run_ai check
+  assert_output_contains "(tone of voice skill) (outdated: installed 0, available $(template_version "$TPL_DIR/skills/label-vier-tone-of-voice/SKILL.md.tpl"); run: labelvier ai claude install)"
 }
 
 @test "ai check ignores an empty token line" {
@@ -510,6 +523,9 @@ EOF
   assert_output_contains "Skipped the dashboard skill. Run this install again to add it later."
   [ ! -e "$DASH_SKILL" ]
   refute_output_contains "LV_DASHBOARD_API_KEY"
+  assert_output_contains "Install the optional Label Vier tone of voice skill (writing and editing texts for Label Vier)? [Y/n] (no terminal to ask on, skipped)"
+  assert_output_contains "Skipped the tone of voice skill. Run this install again to add it later."
+  [ ! -e "$TONE_SKILL" ]
   # The timesheet token is not asked for either, just hinted.
   assert_output_contains "The timesheet skill needs a TIMESHEET_API_TOKEN."
   assert_output_contains "Then add it to $ENV_FILE as TIMESHEET_API_TOKEN=<token>."
@@ -523,6 +539,9 @@ EOF
   assert_output_contains "Install the optional Label Vier Dashboard skill (websites, plugins, logs, contacts)? -> n"
   assert_output_contains "Skipped the dashboard skill."
   [ ! -e "$DASH_SKILL" ]
+  assert_output_contains "Install the optional Label Vier tone of voice skill (writing and editing texts for Label Vier)? -> n"
+  assert_output_contains "Skipped the tone of voice skill."
+  [ ! -e "$TONE_SKILL" ]
   assert_output_contains "Skipped. Add TIMESHEET_API_TOKEN=<token> to $ENV_FILE later."
   [ ! -e "$ENV_FILE" ]
 }
@@ -539,6 +558,35 @@ EOF
   # No terminal to paste on: nothing saved, no empty entry either.
   assert_output_contains "Skipped. Add LV_DASHBOARD_API_KEY=<token> to $ENV_FILE later."
   [ ! -e "$ENV_FILE" ]
+}
+
+@test "ai claude install installs the tone of voice skill on 'y', without a token" {
+  stub_toolchain
+  run_ai_with '_confirm() { echo "$1 -> y"; return 0; }' claude install < /dev/null
+  [ "$status" -eq 0 ]
+  assert_output_contains "Install the optional Label Vier tone of voice skill (writing and editing texts for Label Vier)? -> y"
+  assert_output_contains "Installed $TONE_SKILL"
+  cmp -s "$TPL_DIR/skills/label-vier-tone-of-voice/SKILL.md.tpl" "$TONE_SKILL"
+  grep -q '^name: "label-vier-tone-of-voice"$' "$TONE_SKILL"
+}
+
+@test "ai claude install with a tone of voice skill already there only refreshes it when outdated" {
+  stub_toolchain
+  mkdir -p "$(dirname "$TONE_SKILL")"
+  echo "<!-- labelvier-ai-version: 0 -->" > "$TONE_SKILL"
+
+  run_ai claude install < /dev/null
+  [ "$status" -eq 0 ]
+  refute_output_contains "Install the optional Label Vier tone of voice skill"
+  assert_output_contains "tone of voice skill is outdated (installed: 0, available: $(template_version "$TPL_DIR/skills/label-vier-tone-of-voice/SKILL.md.tpl")), updating."
+  cmp -s "$TPL_DIR/skills/label-vier-tone-of-voice/SKILL.md.tpl" "$TONE_SKILL"
+
+  run_ai claude install < /dev/null
+  assert_output_contains "Up to date, skipped: $TONE_SKILL (version"
+
+  echo "changed" >> "$TONE_SKILL"
+  run_ai claude install --force < /dev/null
+  cmp -s "$TPL_DIR/skills/label-vier-tone-of-voice/SKILL.md.tpl" "$TONE_SKILL"
 }
 
 @test "ai claude install with a dashboard skill already there only refreshes it when outdated" {
@@ -580,6 +628,8 @@ EOF
     expect \"Paste your token here\"
     after 300
     send \"dash-key-123\r\"
+    expect \"Install the optional Label Vier tone of voice skill\"
+    send \"y\r\"
     expect eof
   "
   [ "$status" -eq 0 ]
@@ -590,6 +640,7 @@ EOF
   [ "$(grep -c '^LV_DASHBOARD_API_KEY=' "$ENV_FILE")" -eq 1 ]
   [ "$(file_mode "$ENV_FILE")" = "600" ]
   [ -f "$DASH_SKILL" ]
+  [ -f "$TONE_SKILL" ]
   refute_output_contains "dash-key-123"
 }
 
@@ -606,11 +657,14 @@ EOF
     send \"\r\"
     expect \"Install the optional Label Vier Dashboard skill\"
     send \"n\r\"
+    expect \"Install the optional Label Vier tone of voice skill\"
+    send \"n\r\"
     expect eof
   "
   [ "$status" -eq 0 ]
   assert_output_contains "Skipped. Add TIMESHEET_API_TOKEN=<token> to $ENV_FILE later."
   assert_output_contains "Skipped the dashboard skill."
+  assert_output_contains "Skipped the tone of voice skill."
   [ ! -e "$ENV_FILE" ]
 }
 
@@ -762,6 +816,18 @@ EOF
   ! grep -q 'labelvier' "$CLAUDE_DIR/CLAUDE.md"
   ! grep -q '@RTK.md' "$CLAUDE_DIR/CLAUDE.md"
   grep -qxF 'TIMESHEET_API_TOKEN="t-123"' "$ENV_FILE"
+}
+
+@test "ai claude uninstall lists and removes the tone of voice skill" {
+  make_everything_installed
+  mkdir -p "$(dirname "$TONE_SKILL")"
+  cp "$TPL_DIR/skills/label-vier-tone-of-voice/SKILL.md.tpl" "$TONE_SKILL"
+
+  run_ai claude uninstall <<< "y"
+  [ "$status" -eq 0 ]
+  assert_output_contains "  - the tone of voice skill ($(dirname "$TONE_SKILL")), if installed"
+  assert_output_contains "Removed $(dirname "$TONE_SKILL")"
+  [ ! -e "$(dirname "$TONE_SKILL")" ]
 }
 
 @test "ai claude uninstall keeps a labelvier dir that holds other files" {
@@ -1105,6 +1171,8 @@ EOT
   # The dashboard skill is optional and not installed for Claude: no link, no complaint.
   [ ! -e "$VIBE_DIR/skills/label-vier-dashboard-api" ]
   refute_output_contains "Skipped the label-vier-dashboard-api skill"
+  [ ! -e "$VIBE_DIR/skills/label-vier-tone-of-voice" ]
+  refute_output_contains "Skipped the label-vier-tone-of-voice skill"
   assert_stub_called '^rtk init -g --agent vibe --auto-patch$'
   assert_stub_called "^npx -y skills add JuliusBrussee/caveman --skill \\* -a mistral-vibe -g --yes$"
   assert_output_contains "Installed caveman skills for Vibe"
@@ -1161,6 +1229,16 @@ EOT
   assert_output_contains "Skipped the timesheet skill"
   assert_output_contains "labelvier ai claude install first"
   [ ! -e "$VIBE_DIR/skills/timesheet" ]
+}
+
+@test "ai mistral install links the tone of voice skill when Claude has it" {
+  stub_vibe_toolchain
+  make_claude_skill "$CLAUDE_DIR/skills/timesheet"
+  make_claude_skill "$CLAUDE_DIR/skills/label-vier-tone-of-voice"
+
+  run_ai mistral install < /dev/null
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$VIBE_DIR/skills/label-vier-tone-of-voice")" = "$CLAUDE_DIR/skills/label-vier-tone-of-voice" ]
 }
 
 @test "ai mistral install never replaces a real skill directory" {
