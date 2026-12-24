@@ -275,6 +275,25 @@ export class SiteToolsClient {
 		return data.autologin_url;
 	}
 
+	// --- Email --------------------------------------------------------------
+
+	/** Mailboxes of the site: [{ id, name, domain_name, … }]; the address is name@domain_name. */
+	emailAccounts() {
+		return this.get('/email');
+	}
+
+	/**
+	 * Link that logs in to the webmail of a mailbox without its password. Same calls as
+	 * "Log in to Webmail" in Site Tools: uapi trades the site token for a webmail token.
+	 * Treat the link as a secret: it is a login.
+	 */
+	async webmailLoginUrl(email) {
+		await this.auth();
+		const data = await this.sg.post('/auth/webapp-autologin', { email, token: this.siteToken, server_hostname: this.apiUrl });
+		if (!data?.web_app_token) throw new Error(`No webmail login token returned for ${email}`);
+		return `https://${this.apiUrl}/webmail/mail?token=${encodeURIComponent(data.web_app_token)}`;
+	}
+
 	// --- File manager ------------------------------------------------------
 
 	/** Raw call outside the JSON envelope: /file answers with the file itself. */

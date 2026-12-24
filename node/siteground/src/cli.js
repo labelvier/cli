@@ -56,6 +56,8 @@ import {
 	domainFromUrl,
 	loginApps,
 	adminLoginUrl,
+	mailboxes,
+	pickMailbox,
 	openInBrowser,
 } from './actions.js';
 
@@ -108,6 +110,11 @@ Site Tools (existing site)
                                              one-time link; --print prints the link instead of opening it.
                                              Logs in as the first admin @labelvier.nl (or @<domain>), else
                                              as SiteGround's pick; "any" skips that
+  mail:login <domain|email> [--email <address>] [--print]
+                                             Log in to the webmail of a mailbox in the browser, without
+                                             its password; asks which mailbox when the site has several.
+                                             --email for a mailbox on a parked domain; --print prints
+                                             the link instead of opening it
   site:db <domain> [--db <label>]            Create MySQL database + user with all privileges
   site:db-password <domain> [--user <name>] [--yes]
                                              Give a database user a new generated password (prints it
@@ -156,7 +163,8 @@ const { positionals, values } = parseArgs({
 		days: { type: 'string' },
 		top: { type: 'string' },
 		sort: { type: 'string' },
-		print: { type: 'boolean' }, // site:login: print the link instead of opening it
+		print: { type: 'boolean' }, // site:login, mail:login: print the link instead of opening it
+		email: { type: 'string' }, // mail:login: which mailbox
 		'admin-domain': { type: 'string' }, // site:login: prefer the first admin with this email domain
 		forget: { type: 'boolean' }, // logout: also remove the stored credentials
 		help: { type: 'boolean', short: 'h' },
@@ -678,6 +686,24 @@ Database    ${dbLabel || (app ? 'created by installer' : 'no')}
 		if (values.print || !process.stdout.isTTY) return console.log(url);
 		if (await openInBrowser(url)) return console.log(`Opened the admin panel of ${app.app_url} in the browser.`);
 		console.log(`Could not open a browser. One-time login link:\n${url}`);
+	},
+
+	/** Log in to the webmail of a mailbox; takes the site's domain or an email address on it. */
+	async 'mail:login'(sg, [input]) {
+		const typed = values.email ?? (input?.includes('@') ? input : undefined);
+		const domain = input && (input.includes('@') ? input.split('@').pop().toLowerCase() : domainFromUrl(input));
+		const { st } = await siteToolsFor(sg, domain);
+		const addresses = await task('Getting mailboxes…', () => mailboxes(st), { done: (a) => `${a.length} mailbox(es)` });
+		let email = pickMailbox(addresses, typed);
+		if (!email) {
+			if (!interactive) throw new Error(`More than one mailbox, pick one with --email: ${addresses.join(', ')}`);
+			email = await select('Log in to:', addresses.map((a) => ({ label: a, value: a })));
+		}
+		const url = await task(`Creating webmail login for ${email}…`, () => st.webmailLoginUrl(email), { done: 'Webmail login link created' });
+		// The link is a login: only on stdout when asked for or piped, never in the spinner text.
+		if (values.print || !process.stdout.isTTY) return console.log(url);
+		if (await openInBrowser(url)) return console.log(`Opened the webmail of ${email} in the browser.`);
+		console.log(`Could not open a browser. Webmail login link:\n${url}`);
 	},
 
 	async 'site:db'(sg, [domain]) {
