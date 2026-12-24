@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.11.0] - 2026-12-24
 
 ### Added
 - `cron interval <domain> [--every 5|15] [--yes] [--force]` changes how often the cron runner of a SiteGround site runs, without SSH. With `--force` it adds the runner job at the new interval from a random start minute and then removes the old runner job, so the site never goes without a cron. Other cron jobs stay. Without a terminal it needs `--yes`.
